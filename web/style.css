@@ -510,6 +510,59 @@ textarea {
 .composer-actions > button svg {
   color: #8b9c79;
 }
+.composer-guide {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  border-top: 1px solid #eef0e9;
+  padding: 12px 0 14px;
+}
+.composer-guide > span {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  column-gap: 7px;
+  align-items: start;
+  color: #80926f;
+}
+.composer-guide > span > svg {
+  grid-row: span 2;
+  margin-top: 2px;
+}
+.composer-guide strong {
+  font-size: 0.72rem;
+  color: #5b704c;
+  font-weight: 700;
+}
+.composer-guide small {
+  grid-column: 2;
+  font-size: 0.68rem;
+  line-height: 1.45;
+  color: #94a18a;
+  margin-top: 3px;
+}
+.form-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.form-intro strong {
+  color: #50683e;
+  font-size: 0.98rem;
+}
+.form-intro span {
+  font-size: 0.83rem;
+  line-height: 1.65;
+}
+[data-theme="dark"] .composer-guide {
+  border-color: #2b3930;
+}
+[data-theme="dark"] .composer-guide strong,
+[data-theme="dark"] .form-intro strong {
+  color: #dcebd7;
+}
+[data-theme="dark"] .composer-guide small {
+  color: #a7b6a2;
+}
 .avatar {
   border-radius: 50%;
   display: inline-flex;
@@ -3473,5 +3526,12 @@ textarea {
   }
   .main-layout {
     padding-top: 20px;
+  }
+  .composer-guide {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+  .composer-guide > span {
+    padding: 5px 0;
   }
 }

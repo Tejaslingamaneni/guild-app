@@ -612,7 +612,7 @@ export default function App() {
                   : type === "post"
                     ? "Conversation"
                     : type === "create-plan"
-                      ? "Make a plan"
+                      ? "Plan something"
                       : type === "compose"
                         ? "Share with your neighborhood"
                         : type === "profile"
@@ -636,7 +636,7 @@ export default function App() {
                                           : type === "search"
                                             ? "Search Guild"
                                             : type === "presence"
-                                              ? "What are you up for?"
+                                              ? "Share availability"
                                               : "Guild"
           }
           wide={["plan", "circle", "post", "chat"].includes(type)}
@@ -786,11 +786,25 @@ function Board() {
             <ImageIcon size={18} /> Photo
           </button>
           <button onClick={() => go("/create-plan")}>
-            <CalendarDays size={18} /> Make a plan
+            <CalendarDays size={18} /> Plan something
           </button>
           <button onClick={() => go("/presence")}>
-            <Sun size={18} /> I’m up for...
+            <Sun size={18} /> Share availability
           </button>
+        </div>
+        <div className="composer-guide" aria-label="Choose how to join in">
+          <span>
+            <CalendarDays size={15} />
+            <strong>Plan something</strong>
+            <small>Set a time and place for people to join.</small>
+          </span>
+          <span>
+            <Sun size={15} />
+            <strong>Share availability</strong>
+            <small>
+              Say what you’re open to right now. It expires automatically.
+            </small>
+          </span>
         </div>
       </div>
       <div className="feed-toolbar">
@@ -1287,7 +1301,7 @@ function PlansPage() {
         action={
           <Button onClick={() => go("/create-plan")}>
             <Plus size={17} />
-            Make a plan
+            Plan something
           </Button>
         }
       />
@@ -1311,7 +1325,7 @@ function PlansPage() {
             title="Room for a new plan"
             body="The next good thing can start with a simple invitation."
             action={
-              <Button onClick={() => go("/create-plan")}>Make a plan</Button>
+              <Button onClick={() => go("/create-plan")}>Plan something</Button>
             }
           />
         )}
@@ -1998,7 +2012,7 @@ function CircleDetail({ id }: { id: string }) {
           {member && (
             <Button onClick={() => go("/create-plan/circle:" + id)}>
               <Plus size={17} />
-              Make a plan
+              Plan something
             </Button>
           )}
           {!plans.length && (
@@ -2529,9 +2543,13 @@ function CreatePlan({ source }: { source?: string }) {
   };
   return (
     <form className="detail-body form-stack" onSubmit={submit}>
-      <p className="form-intro">
-        A simple invitation. Something good could come of it.
-      </p>
+      <div className="form-intro">
+        <strong>Make a specific invitation.</strong>
+        <span>
+          Use this when you have an activity, time, and public place in mind.
+          People can join, chat, and get reminders.
+        </span>
+      </div>
       {post && (
         <div className="pin-note">
           <MessageCircle size={17} />
@@ -2810,7 +2828,7 @@ function Composer({ editId }: { editId?: string }) {
             className="text-button"
             onClick={() => go("/create-plan")}
           >
-            Make a plan
+            Plan something
           </button>
         </div>
       )}
@@ -2857,7 +2875,7 @@ function ActivityDetail({ id }: { id: string }) {
             {following ? "Following activity" : "Follow activity"}
           </Button>
           <Button onClick={() => go("/create-plan/activity:" + id)}>
-            Make a plan
+            Plan something
           </Button>
         </div>
       </div>
@@ -3604,11 +3622,15 @@ function Presence() {
         }
       }}
     >
-      <p className="form-intro">
-        Interested is one thing. Up for it right now is another.
-      </p>
+      <div className="form-intro">
+        <strong>Let people know what you’re open to right now.</strong>
+        <span>
+          This is a temporary status, not a plan. It expires automatically and
+          never shares your moving location.
+        </span>
+      </div>
       <label>
-        I’m up for
+        Activity you’re open to
         <select name="activity">
           <option>Coffee</option>
           <option>Basketball</option>
@@ -3646,7 +3668,7 @@ function Presence() {
         This does not share a moving location or home address. Checking in is
         separate from being online.
       </div>
-      <button className="button">Set availability</button>
+      <button className="button">Share availability</button>
       {current && current.expires > Date.now() && (
         <Button
           secondary
@@ -4029,7 +4051,7 @@ function MapPage({ active }: { active: boolean }) {
             title="No plans in this area yet"
             body="Try another activity, expand your distance, or start something."
             action={
-              <Button onClick={() => go("/create-plan")}>Make a plan</Button>
+              <Button onClick={() => go("/create-plan")}>Plan something</Button>
             }
           />
         )}
