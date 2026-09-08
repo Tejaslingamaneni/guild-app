@@ -93,6 +93,8 @@ const useGuild = () =>
     go: (r: string) => void;
     toast: (t: string) => void;
     close: () => void;
+    theme: "light" | "dark";
+    setTheme: React.Dispatch<React.SetStateAction<"light" | "dark">>;
   };
 const uid = () =>
   Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -324,11 +326,26 @@ export default function App() {
   stateRef.current = s;
   const timer = useRef<any>(null);
   const [query, setQuery] = useState("");
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      const stored = localStorage.getItem("guild.theme");
+      if (stored === "dark" || stored === "light") return stored;
+      return window.matchMedia?.("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    } catch {
+      return "light";
+    }
+  });
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((v) => v + 1), 30000);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("guild.theme", theme);
+  }, [theme]);
   const toast = (text: string) => {
     setNote(text);
     clearTimeout(timer.current);
@@ -401,7 +418,7 @@ export default function App() {
   const type = route.split("/")[1],
     id = decodeURIComponent(route.split("/").slice(2).join("/"));
   return (
-    <Ctx.Provider value={{ s, act, go, close, toast }}>
+    <Ctx.Provider value={{ s, act, go, close, toast, theme, setTheme }}>
       <div className="app-shell">
         <aside className="sidebar">
           <button className="brand" onClick={() => go("/board")}>
@@ -459,6 +476,14 @@ export default function App() {
             </button>
           </div>
           <div className="side-bottom">
+            <button
+              className="theme-switcher"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            >
+              {theme === "dark" ? <Sun size={16} /> : <Orbit size={16} />}
+              <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+            </button>
             <button className="demo-note" onClick={() => go("/settings")}>
               <span className="tiny-dot" /> LOCAL DEMO{" "}
               <ArrowUpRight size={14} />
@@ -3442,7 +3467,7 @@ function Notifications() {
   );
 }
 function Preferences() {
-  const { s, act, toast, go } = useGuild();
+  const { s, act, toast, go, theme, setTheme } = useGuild();
   const [tab, setTab] = useState("Preferences");
   return (
     <div className="detail-body form-stack">
@@ -3457,6 +3482,25 @@ function Preferences() {
         </span>
       </div>
       <h3>Privacy & notifications</h3>
+      <label className="preference theme-preference">
+        <span>
+          <strong>Appearance</strong>
+          <small>
+            {theme === "dark" ? "Dark mode" : "Light mode"} · saved on this
+            device
+          </small>
+        </span>
+        <button
+          type="button"
+          className="theme-toggle"
+          aria-pressed={theme === "dark"}
+          aria-label="Toggle dark mode"
+          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+        >
+          <span>{theme === "dark" ? "Dark" : "Light"}</span>
+          <span className="theme-toggle-knob" />
+        </button>
+      </label>
       {[
         ["plan-notifications", "In-app plan updates"],
         ["message-notifications", "In-app message updates"],
