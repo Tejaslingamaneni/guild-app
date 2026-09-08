@@ -15,7 +15,7 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "Guild uses your location to show nearby quests on the map.",
+        "NSLocationWhenInUseUsageDescription": "Guild uses your location to show nearby plans on the map.",
         "NSPhotoLibraryUsageDescription": "Guild needs photo library access to set your profile photo.",
         "NSCameraUsageDescription": "Guild needs camera access to take a profile photo."
       },
@@ -42,7 +42,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Guild uses your location to show nearby quests on the map."
+          "locationWhenInUsePermission": "Guild uses your location to show nearby plans on the map."
         }
       ],
       [

@@ -1,0 +1,287 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  seed,
+  transition,
+  canChat,
+  conversation,
+  visibleCircle,
+  visiblePlan,
+  seats,
+  blocked,
+  publicPosts,
+  dmKey,
+} from "./model";
+const as = (s: ReturnType<typeof seed>, user: string) =>
+  transition(s, { type: "account", user });
+test("core journey: same plan, chat, circle, and ongoing community", () => {
+  let s = seed();
+  assert.equal(canChat(s, "plan:basketball"), false);
+  s = transition(s, { type: "joinPlan", id: "basketball" });
+  assert.equal(
+    s.plans.find((p) => p.id === "basketball")!.participants.maya,
+    "joined",
+  );
+  assert.equal(seats(s.plans[0]), 1);
+  assert.equal(canChat(s, "plan:basketball"), true);
+  s = transition(s, {
+    type: "send",
+    key: "plan:basketball",
+    body: "Looking forward to it!",
+  });
+  assert.equal(conversation(s, "plan:basketball").at(-1)!.author, "maya");
+  assert.equal(canChat(s, "circle:hoops"), false);
+  s = transition(s, { type: "joinCircle", id: "hoops" });
+  s = transition(s, {
+    type: "send",
+    key: "circle:hoops",
+    body: "Thanks for the game. Same time next week?",
+  });
+  assert.equal(
+    conversation(s, "circle:hoops").at(-1)!.body,
+    "Thanks for the game. Same time next week?",
+  );
+  assert.equal(
+    s.posts.find((p) => p.plan === "basketball")!.plan,
+    s.plans.find((p) => p.circle === "hoops")!.id,
+  );
+});
+test("last spots are serialized without overfilling; duplicate joins are idempotent", () => {
+  let s = seed();
+  for (const user of ["maya", "sofia", "alex"])
+    s = transition(as(s, user), { type: "joinPlan", id: "basketball" });
+  const p = s.plans.find((p) => p.id === "basketball")!;
+  assert.equal(
+    Object.values(p.participants).filter((x) => x === "joined").length,
+    8,
+  );
+  assert.equal(p.participants.alex, "waitlisted");
+  assert.equal(seats(p), 0);
+  const again = transition(s, { type: "joinPlan", id: "basketball" });
+  assert.equal(again, s);
+});
+test("leaving promotes the next waitlisted participant and notifies them", () => {
+  let s = seed();
+  for (const user of ["maya", "sofia", "alex"])
+    s = transition(as(s, user), { type: "joinPlan", id: "basketball" });
+  s = transition(as(s, "maya"), { type: "leavePlan", id: "basketball" });
+  assert.equal(s.plans[0].participants.alex, "joined");
+  assert.ok(
+    s.notices.some((n) => n.user === "alex" && n.text.includes("spot opened")),
+  );
+  assert.equal(canChat(s, "plan:basketball"), false);
+});
+test("approval separates pending from approved chat access", () => {
+  let s = transition(seed(), { type: "joinPlan", id: "hike" });
+  assert.equal(
+    s.plans.find((p) => p.id === "hike")!.participants.maya,
+    "pending",
+  );
+  assert.equal(canChat(s, "plan:hike"), false);
+  assert.throws(
+    () =>
+      transition(s, {
+        type: "approvePlan",
+        id: "hike",
+        user: "maya",
+        approve: true,
+      }),
+    /Only the host/,
+  );
+  s = transition(as(s, "priya"), {
+    type: "approvePlan",
+    id: "hike",
+    user: "maya",
+    approve: true,
+  });
+  s = as(s, "maya");
+  assert.equal(canChat(s, "plan:hike"), true);
+  assert.ok(
+    s.notices.some((n) => n.user === "maya" && n.text.includes("approved")),
+  );
+});
+test("declined request has no access", () => {
+  let s = transition(seed(), { type: "joinPlan", id: "hike" });
+  s = transition(as(s, "priya"), {
+    type: "approvePlan",
+    id: "hike",
+    user: "maya",
+    approve: false,
+  });
+  s = as(s, "maya");
+  assert.equal(
+    s.plans.find((p) => p.id === "hike")!.participants.maya,
+    "declined",
+  );
+  assert.equal(canChat(s, "plan:hike"), false);
+});
+test("private circle messages and private circle metadata cannot be read by id", () => {
+  const s = seed();
+  const c = s.circles.find((c) => c.id === "private-club")!;
+  assert.equal(visibleCircle(s, c), false);
+  assert.deepEqual(conversation(s, "circle:private-club"), []);
+  assert.throws(
+    () => transition(s, { type: "joinCircle", id: c.id }),
+    /restricted/,
+  );
+  assert.throws(
+    () =>
+      transition(s, { type: "send", key: "circle:private-club", body: "Hi" }),
+    /Join this conversation/,
+  );
+  assert.ok(conversation(as(s, "alex"), "circle:private-club").length > 0);
+});
+test("requested circle membership reveals conversation only after moderator approval", () => {
+  let s = transition(seed(), { type: "joinCircle", id: "trail-club" });
+  assert.deepEqual(conversation(s, "circle:trail-club"), []);
+  assert.throws(
+    () =>
+      transition(s, {
+        type: "approveCircle",
+        id: "trail-club",
+        user: "maya",
+        approve: true,
+      }),
+    /moderators/,
+  );
+  s = transition(as(s, "priya"), {
+    type: "approveCircle",
+    id: "trail-club",
+    user: "maya",
+    approve: true,
+  });
+  assert.ok(conversation(as(s, "maya"), "circle:trail-club").length > 0);
+});
+test("DM request is accepted by recipient only", () => {
+  let s = transition(seed(), {
+    type: "dmRequest",
+    user: "alex",
+    body: "Hi Alex",
+  });
+  const key = dmKey("maya", "alex");
+  assert.equal(canChat(s, key), false);
+  assert.throws(
+    () => transition(s, { type: "acceptRequest", key, accept: true }),
+    /recipient/,
+  );
+  s = transition(as(s, "alex"), { type: "acceptRequest", key, accept: true });
+  assert.equal(canChat(s, key), true);
+  assert.equal(canChat(as(s, "maya"), key), true);
+  assert.equal(canChat(as(s, "jordan"), key), false);
+});
+test("blocking is symmetric for discovery and prevents DM access", () => {
+  let s = transition(seed(), { type: "dmRequest", user: "alex" });
+  const key = dmKey("maya", "alex");
+  s = transition(as(s, "alex"), { type: "acceptRequest", key, accept: true });
+  s = transition(as(s, "maya"), { type: "block", user: "alex" });
+  assert.equal(blocked(s, "alex"), true);
+  assert.equal(canChat(s, key), false);
+  assert.ok(!publicPosts(s).some((p) => p.author === "alex"));
+  assert.ok(
+    !visiblePlan(
+      s,
+      s.plans.find((p) => p.id === "coffee")!,
+    ),
+  );
+  s = as(s, "alex");
+  assert.equal(blocked(s, "maya"), true);
+  assert.equal(canChat(s, key), false);
+  assert.throws(
+    () => transition(s, { type: "dmRequest", user: "maya" }),
+    /unavailable/,
+  );
+});
+test("non-host edits fail; material edits notify joined participants", () => {
+  let s = seed();
+  assert.throws(
+    () =>
+      transition(s, {
+        type: "updatePlan",
+        id: "basketball",
+        patch: { status: "cancelled" },
+      }),
+    /Only the host/,
+  );
+  s = transition(as(s, "jordan"), {
+    type: "updatePlan",
+    id: "basketball",
+    patch: { status: "cancelled" },
+  });
+  assert.ok(
+    s.notices.some((n) => n.user === "noah" && n.text.includes("cancelled")),
+  );
+  assert.throws(
+    () => transition(as(s, "maya"), { type: "joinPlan", id: "basketball" }),
+    /no longer/,
+  );
+});
+test("capacity cannot drop below confirmed participants", () => {
+  let s = as(seed(), "jordan");
+  assert.throws(
+    () =>
+      transition(s, {
+        type: "updatePlan",
+        id: "basketball",
+        patch: { capacity: 2 },
+      }),
+    /Capacity cannot/,
+  );
+});
+test("only the author edits/deletes a public post", () => {
+  let s = seed();
+  assert.throws(
+    () => transition(s, { type: "deletePost", id: "p1" }),
+    /Only the author/,
+  );
+  s = transition(as(s, "jordan"), {
+    type: "editPost",
+    id: "p1",
+    body: "New meeting details",
+  });
+  assert.equal(s.posts[0].body, "New meeting details");
+  s = transition(s, { type: "deletePost", id: "p1" });
+  assert.ok(!s.posts.some((p) => p.id === "p1"));
+  assert.equal(s.replies.p1, undefined);
+});
+test("area exploration does not change profile home area or create presence", () => {
+  const s = transition(seed(), { type: "area", area: "North Beach" });
+  assert.equal(s.area, "North Beach");
+  assert.equal(
+    s.profiles.find((p) => p.id === "maya")!.area,
+    "Mission District",
+  );
+  assert.deepEqual(s.presence, {});
+});
+test("presence is explicit and expires, activity following is separate", () => {
+  let s = transition(seed(), { type: "activity", activity: "Music" });
+  assert.deepEqual(s.presence, {});
+  const before = Date.now();
+  s = transition(s, {
+    type: "presence",
+    activity: "Coffee",
+    audience: "My circles",
+    minutes: 30,
+  });
+  assert.ok(s.presence.maya.expires >= before + 30 * 60000);
+  assert.equal(s.presence.maya.place, undefined);
+});
+test("casual post becomes a plan without losing its original context", () => {
+  let s = as(seed(), "alex");
+  const post = s.posts.find((p) => p.id === "p3")!;
+  s = transition(s, {
+    type: "createPlan",
+    id: "new-coffee",
+    plan: {
+      ...s.plans[1],
+      title: "Coffee after class",
+      time: new Date(Date.now() + 600000).toISOString(),
+      sourcePost: post.id,
+      capacity: 5,
+    },
+  });
+  assert.equal(s.plans[0].sourcePost, "p3");
+  assert.equal(s.replies.p3.length, 2);
+  assert.equal(s.plans[0].host, "alex");
+  assert.deepEqual(s.plans[0].participants, { alex: "joined" });
+  assert.equal(s.posts[0].plan, "new-coffee");
+});
