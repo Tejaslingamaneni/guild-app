@@ -3535,3 +3535,309 @@ textarea {
     padding: 5px 0;
   }
 }
+
+/* Intent-first creation: conversations, invitations, and profile status. */
+.composer-actions {
+  justify-content: space-between;
+  gap: 14px;
+}
+.composer-actions > button {
+  min-height: 44px;
+  font-size: 0.875rem;
+}
+.personal-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 0 4px 20px;
+  color: #6b7d60;
+}
+.personal-status > span:nth-child(2) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.personal-status strong {
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+.personal-status small {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: #74836b;
+}
+.status-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #365b38;
+}
+.personal-status.is-set > svg {
+  color: #3f7a4a;
+}
+.invitation-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.invitation-fields[hidden] {
+  display: none;
+}
+.invitation-fields > label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.875rem;
+  color: #43563a;
+}
+.invitation-progress {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+}
+.invitation-progress > span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 0.8rem;
+  color: #78846f;
+}
+.invitation-progress > .current {
+  color: #31563b;
+  font-weight: 700;
+}
+.invitation-progress > .done {
+  color: #647f54;
+}
+.invitation-starters {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.invitation-starters > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 82px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 6px;
+  background: #f8faf5;
+  color: #637755;
+}
+.invitation-starters > button > span {
+  font-size: 0.8rem;
+}
+.invitation-starters > button:hover,
+.invitation-starters > button[aria-pressed="true"] {
+  border-color: #8daa78;
+  background: #eef4e7;
+  color: #365c36;
+}
+.invitation-preview {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+  background: #fafbf7;
+}
+.invitation-preview > .row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.invitation-preview .row strong {
+  font-size: 0.875rem;
+}
+.invitation-preview .row small {
+  color: #6b7a61;
+  font-size: 0.8rem;
+}
+.invitation-preview > .activity-label {
+  align-self: flex-start;
+}
+.invitation-preview > h2 {
+  font-size: 1.5rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.invitation-preview > p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.invitation-preview dl {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  margin: 0;
+}
+.invitation-preview dl > div {
+  display: grid;
+  grid-template-columns: 145px 1fr;
+  gap: 12px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.invitation-preview dt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #63775a;
+}
+.invitation-preview dd {
+  margin: 0;
+  color: #344f30;
+}
+.invitation-chat-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.invitation-chat-note > svg {
+  margin-top: 4px;
+}
+.current-status-summary {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: #edf4e7;
+  border: 1px solid #dbe6d0;
+  border-radius: 10px;
+  padding: 17px;
+  color: #527543;
+}
+.current-status-summary > span {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.current-status-summary strong {
+  font-size: 1rem;
+}
+.current-status-summary small {
+  font-size: 0.8rem;
+}
+.venue-disclosure {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.venue-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  min-height: 44px;
+  font-size: 0.875rem;
+  color: #4c6840;
+}
+.venue-disclosure > summary:before {
+  content: "+";
+  font-size: 20px;
+  width: 15px;
+}
+.venue-disclosure[open] > summary:before {
+  content: "−";
+}
+.venue-disclosure > summary > span {
+  color: #76836c;
+  margin-left: auto;
+  font-size: 0.75rem;
+}
+.venue-disclosure > label {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0 16px;
+}
+.profile-identity > .row {
+  flex-wrap: wrap;
+}
+[data-theme="dark"] .personal-status,
+[data-theme="dark"] .personal-status small,
+[data-theme="dark"] .invitation-progress > span,
+[data-theme="dark"] .invitation-preview .row small {
+  color: #a7b7a2;
+}
+[data-theme="dark"] .status-action,
+[data-theme="dark"] .invitation-progress > .current,
+[data-theme="dark"] .invitation-fields label,
+[data-theme="dark"] .venue-disclosure > summary {
+  color: #c3dcba;
+}
+[data-theme="dark"] .invitation-starters > button,
+[data-theme="dark"] .invitation-preview {
+  background: #1d2a21;
+  border-color: #38493b;
+  color: #d7e8d0;
+}
+[data-theme="dark"] .invitation-starters > button:hover,
+[data-theme="dark"] .invitation-starters > button[aria-pressed="true"],
+[data-theme="dark"] .current-status-summary {
+  background: #293d2c;
+  border-color: #739165;
+  color: #d3e9c8;
+}
+[data-theme="dark"] .invitation-preview dd {
+  color: #dcecd4;
+}
+[data-theme="dark"] .invitation-preview dt {
+  color: #adbea5;
+}
+[data-theme="dark"] .button:not(.secondary) {
+  color: #132a1b;
+}
+[data-theme="dark"] .button:not(.secondary):hover {
+  background: #b8d8a8;
+}
+@media (max-width: 760px) {
+  .composer-actions > button {
+    font-size: 0.875rem;
+  }
+  .invitation-starters {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .invitation-starters > button {
+    flex-direction: row;
+    min-height: 55px;
+    gap: 8px;
+  }
+  .invitation-preview {
+    padding: 18px;
+  }
+  .invitation-preview dl > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .invitation-preview dd {
+    padding-left: 25px;
+  }
+  .personal-status {
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .personal-status > svg {
+    margin-top: 4px;
+  }
+  .personal-status .status-action {
+    font-size: 0.75rem;
+  }
+}

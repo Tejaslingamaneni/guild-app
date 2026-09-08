@@ -612,7 +612,7 @@ export default function App() {
                   : type === "post"
                     ? "Conversation"
                     : type === "create-plan"
-                      ? "Plan something"
+                      ? "Invite people"
                       : type === "compose"
                         ? "Share with your neighborhood"
                         : type === "profile"
@@ -636,7 +636,7 @@ export default function App() {
                                           : type === "search"
                                             ? "Search Guild"
                                             : type === "presence"
-                                              ? "Share availability"
+                                              ? "Your status"
                                               : "Guild"
           }
           wide={["plan", "circle", "post", "chat"].includes(type)}
@@ -722,6 +722,8 @@ function PageHeading({
 }
 function Board() {
   const { s, go, act } = useGuild();
+  const status = s.presence[s.user];
+  const statusActive = !!status && status.expires > Date.now();
   const [filter, setFilter] = useState("For You");
   const [activity, setActivity] = useState("All");
   const [seen, setSeen] = useState(() => s.posts.map((p) => p.id));
@@ -778,35 +780,40 @@ function Board() {
         <div className="composer-top">
           <Avatar id={s.user} />
           <button onClick={() => go("/compose")}>
-            What’s happening, {me(s).name.split(" ")[0]}?
+            Ask a question or share something...
           </button>
         </div>
         <div className="composer-actions">
           <button onClick={() => go("/compose")}>
-            <ImageIcon size={18} /> Photo
+            <MessageCircle size={18} /> Write a post
           </button>
           <button onClick={() => go("/create-plan")}>
-            <CalendarDays size={18} /> Plan something
+            <CalendarDays size={18} /> Invite people
           </button>
-          <button onClick={() => go("/presence")}>
-            <Sun size={18} /> Share availability
-          </button>
-        </div>
-        <div className="composer-guide" aria-label="Choose how to join in">
-          <span>
-            <CalendarDays size={15} />
-            <strong>Plan something</strong>
-            <small>Set a time and place for people to join.</small>
-          </span>
-          <span>
-            <Sun size={15} />
-            <strong>Share availability</strong>
-            <small>
-              Say what you’re open to right now. It expires automatically.
-            </small>
-          </span>
         </div>
       </div>
+      <button
+        className={"personal-status " + (statusActive ? "is-set" : "")}
+        onClick={() => go("/presence")}
+      >
+        <Sun size={17} />
+        <span>
+          <strong>
+            {statusActive
+              ? `Open to ${status.activity.toLowerCase()}`
+              : "Free for something?"}
+          </strong>
+          <small>
+            {statusActive
+              ? `${status.audience} · Until ${new Date(status.expires).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
+              : "Add a temporary status to your profile."}
+          </small>
+        </span>
+        <span className="status-action">
+          {statusActive ? "Edit status" : "Set status"}
+          <ChevronRight size={14} />
+        </span>
+      </button>
       <div className="feed-toolbar">
         <div className="tabs" role="tablist" aria-label="Board filter">
           {["For You", "Nearby", "Following"].map((f) => (
@@ -1301,7 +1308,7 @@ function PlansPage() {
         action={
           <Button onClick={() => go("/create-plan")}>
             <Plus size={17} />
-            Plan something
+            Invite people
           </Button>
         }
       />
@@ -1325,7 +1332,7 @@ function PlansPage() {
             title="Room for a new plan"
             body="The next good thing can start with a simple invitation."
             action={
-              <Button onClick={() => go("/create-plan")}>Plan something</Button>
+              <Button onClick={() => go("/create-plan")}>Invite people</Button>
             }
           />
         )}
@@ -2012,7 +2019,7 @@ function CircleDetail({ id }: { id: string }) {
           {member && (
             <Button onClick={() => go("/create-plan/circle:" + id)}>
               <Plus size={17} />
-              Plan something
+              Invite people
             </Button>
           )}
           {!plans.length && (
@@ -2482,15 +2489,16 @@ const localDate = (iso: string) => {
     .slice(0, 16);
 };
 function CreatePlan({ source }: { source?: string }) {
-  const { s, act, go } = useGuild();
+  const { s, act, go, toast } = useGuild();
   const post = s.posts.find((p) => p.id === source);
   const circle = source?.startsWith("circle:")
     ? source.split(":")[1]
     : undefined;
   const activity = source?.startsWith("activity:")
     ? source.split(":")[1]
-    : post?.activity || "Basketball";
-  const [timing, setTiming] = useState("Later today");
+    : post?.activity ||
+      s.circles.find((c) => c.id === circle)?.activity ||
+      "Basketball";
   const [optional, setOptional] = useState(false);
   const [draft, setDraft] = useState<any>(() => {
     try {
@@ -2499,6 +2507,43 @@ function CreatePlan({ source }: { source?: string }) {
       return {};
     }
   });
+  const [timing, setTiming] = useState(
+    draft.timing === "Later today"
+      ? "In 2 hours"
+      : draft.timing || "In 2 hours",
+  );
+  const [preview, setPreview] = useState<Omit<
+    Plan,
+    "id" | "host" | "participants" | "status"
+  > | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const previewHeading = useRef<HTMLHeadingElement>(null);
+  const invitationTitle = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (preview) previewHeading.current?.focus();
+  }, [preview]);
+  const chosenActivity = draft.activity || activity;
+  const defaultVenue =
+    s.plans.find((p) => p.activity === chosenActivity)?.place || "";
+  const starters = [
+    { activity: "Coffee", title: "Coffee and a catch-up", capacity: 4 },
+    { activity: "Basketball", title: "A few hoops after work", capacity: 8 },
+    {
+      activity: "Photography",
+      title: "A neighborhood photo walk",
+      capacity: 6,
+    },
+    { activity: "Studying", title: "Study with some company", capacity: 4 },
+  ];
+  const chooseStarter = (starter: (typeof starters)[number]) => {
+    const next = {
+      ...draft,
+      ...starter,
+      place: s.plans.find((p) => p.activity === starter.activity)?.place,
+    };
+    setDraft(next);
+    act({ type: "draft", key: "create-plan", value: JSON.stringify(next) });
+  };
   const update = (k: string, v: any) => {
     const d = { ...draft, [k]: v };
     setDraft(d);
@@ -2506,190 +2551,375 @@ function CreatePlan({ source }: { source?: string }) {
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (publishing) return;
+    if (preview) {
+      setPublishing(true);
+      const id = uid();
+      if (await act({ type: "createPlan", id, plan: preview })) {
+        await act({ type: "draft", key: "create-plan", value: "" });
+        toast("Your invitation is ready. People can now join this demo plan.");
+        go("/plan/" + id);
+      }
+      setPublishing(false);
+      return;
+    }
     const d = new FormData(e.currentTarget);
-    const venue = venues.find((v) => v.name === d.get("place"))!;
+    const venue = venues.find((v) => v.name === d.get("place"));
+    if (!venue) {
+      toast("Choose a public meeting place.");
+      return;
+    }
     let date = new Date();
     if (timing === "Now") date = new Date(Date.now() + 5 * 60000);
-    else if (timing === "Later today")
-      date = new Date(Date.now() + 2 * 3600000);
+    else if (timing === "In 2 hours") date = new Date(Date.now() + 2 * 3600000);
     else date = new Date(d.get("time") as string);
-    const id = uid();
-    if (
-      await act({
-        type: "createPlan",
-        id,
-        plan: {
-          title: d.get("title"),
-          activity: d.get("activity"),
-          description: d.get("description") || post?.body || "",
-          time: date.toISOString(),
-          place: venue.name,
-          lat: venue.lat,
-          lng: venue.lng,
-          area: venue.area,
-          capacity: Number(d.get("capacity")),
-          visibility: d.get("visibility") || "public",
-          approval: d.get("approval") === "on",
-          cost: d.get("cost") || "Free",
-          access: d.get("access") || "Ask the host about accessibility",
-          circle,
-          sourcePost: post?.id,
-        },
-      })
-    ) {
-      await act({ type: "draft", key: "create-plan", value: "" });
-      go("/plan/" + id);
+    if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) {
+      toast("Choose a future start time.");
+      return;
     }
+    setPreview({
+      title: String(d.get("title")),
+      activity: String(d.get("activity")),
+      description: String(d.get("description") || post?.body || ""),
+      time: date.toISOString(),
+      place: venue.name,
+      lat: venue.lat,
+      lng: venue.lng,
+      area: venue.area,
+      capacity: Number(d.get("capacity")),
+      visibility: d.get("visibility") === "private" ? "private" : "public",
+      approval: d.get("approval") === "on",
+      cost: String(d.get("cost") || "Free"),
+      access: String(d.get("access") || "Ask the host about accessibility"),
+      circle,
+      sourcePost: post?.id,
+    });
   };
   return (
     <form className="detail-body form-stack" onSubmit={submit}>
+      <div
+        className="invitation-progress"
+        aria-label={
+          preview
+            ? "Step 2 of 2: Review invitation"
+            : "Step 1 of 2: Add details"
+        }
+      >
+        <span className={!preview ? "current" : "done"}>
+          {preview ? <Check size={14} /> : "1"} The details
+        </span>
+        <span className={preview ? "current" : ""}>2 Your invitation</span>
+      </div>
       <div className="form-intro">
-        <strong>Make a specific invitation.</strong>
+        <strong>
+          {preview
+            ? "Here’s what people will see."
+            : "What would you like to do?"}
+        </strong>
         <span>
-          Use this when you have an activity, time, and public place in mind.
-          People can join, chat, and get reminders.
+          {preview
+            ? "Check your invitation, then share it when you’re ready."
+            : "Pick an idea or write your own. Add a time and place so others can join."}
         </span>
       </div>
-      {post && (
-        <div className="pin-note">
-          <MessageCircle size={17} />
-          <span>
-            From your post: “{post.body.slice(0, 110)}”
-            <small>The original conversation stays connected.</small>
-          </span>
-        </div>
-      )}
-      <label>
-        What do you have in mind?
-        <input
-          required
-          name="title"
-          maxLength={90}
-          placeholder="Anyone up for a few hoops?"
-          value={draft.title || ""}
-          onChange={(e) => update("title", e.target.value)}
-        />
-      </label>
-      <label>
-        Activity
-        <select
-          name="activity"
-          value={draft.activity || activity}
-          onChange={(e) => update("activity", e.target.value)}
-        >
-          {activityList.map((a) => (
-            <option key={a.id}>{a.id}</option>
-          ))}
-        </select>
-      </label>
-      <label>When?</label>
-      <div className="segmented">
-        {["Now", "Later today", "Pick a time"].map((t) => (
-          <button
-            type="button"
-            className={timing === t ? "active" : ""}
-            onClick={() => setTiming(t)}
-            key={t}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-      {timing === "Pick a time" ? (
+      <fieldset
+        className="form-stack invitation-fields"
+        hidden={!!preview}
+        disabled={!!preview}
+      >
+        {!post && !circle && (
+          <div className="invitation-starters" aria-label="Invitation ideas">
+            {starters.map((starter) => (
+              <button
+                key={starter.activity}
+                type="button"
+                aria-pressed={chosenActivity === starter.activity}
+                onClick={() => chooseStarter(starter)}
+              >
+                <Icon activity={starter.activity} size={20} />
+                <span>{starter.activity}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {post && (
+          <div className="pin-note">
+            <MessageCircle size={17} />
+            <span>
+              From your post: “{post.body.slice(0, 110)}”
+              <small>The original conversation stays connected.</small>
+            </span>
+          </div>
+        )}
         <label>
-          Start time
+          Give your plan a name
           <input
             required
-            type="datetime-local"
-            name="time"
-            min={localDate(new Date().toISOString())}
-            defaultValue={draft.time}
-            onChange={(e) => update("time", e.target.value)}
+            name="title"
+            ref={invitationTitle}
+            maxLength={90}
+            placeholder="e.g. Coffee after class"
+            value={draft.title || ""}
+            onChange={(e) => update("title", e.target.value)}
           />
         </label>
-      ) : (
-        <p className="field-hint">
-          {timing === "Now"
-            ? "Starts in about 5 minutes."
-            : "Starts about 2 hours from now."}
-        </p>
-      )}
-      <label>
-        Public meeting place
-        <select
-          required
-          name="place"
-          value={draft.place || venues[0].name}
-          onChange={(e) => update("place", e.target.value)}
-        >
-          {venues.map((v) => (
-            <option key={v.name}>{v.name}</option>
-          ))}
-        </select>
-      </label>
-      <p className="field-hint">
-        <MapPin size={13} /> Demo venue selection. Your personal location isn’t
-        shared.
-      </p>
-      <label>
-        How many people, including you?
-        <input
-          type="number"
-          name="capacity"
-          required
-          min="2"
-          max="100"
-          value={draft.capacity || 8}
-          onChange={(e) => update("capacity", e.target.value)}
-        />
-      </label>
-      <label>
-        A little more about it
-        <textarea
-          name="description"
-          maxLength={1500}
-          placeholder="All levels welcome. I’ll bring the ball..."
-          value={draft.description || post?.body || ""}
-          onChange={(e) => update("description", e.target.value)}
-        />
-      </label>
-      <button
-        type="button"
-        className="text-button"
-        onClick={() => setOptional(!optional)}
-      >
-        <Plus size={16} />
-        {optional
-          ? "Hide optional details"
-          : "Visibility, cost & accessibility"}
-      </button>
-      <div hidden={!optional} className="form-stack">
         <label>
-          Who can discover this?
-          <select name="visibility" defaultValue="public">
-            <option value="public">Public · People exploring this area</option>
-            <option value="private">Private · Only participants</option>
+          Activity
+          <select
+            name="activity"
+            value={draft.activity || activity}
+            onChange={(e) => {
+              const next = {
+                ...draft,
+                activity: e.target.value,
+                place: s.plans.find((p) => p.activity === e.target.value)
+                  ?.place,
+              };
+              setDraft(next);
+              act({
+                type: "draft",
+                key: "create-plan",
+                value: JSON.stringify(next),
+              });
+            }}
+          >
+            {activityList.map((a) => (
+              <option key={a.id}>{a.id}</option>
+            ))}
           </select>
         </label>
-        <label className="check-row">
-          <input type="checkbox" name="approval" />
-          Approve join requests
-        </label>
+        <label>When?</label>
+        <div className="segmented">
+          {["Now", "In 2 hours", "Pick a time"].map((t) => (
+            <button
+              type="button"
+              className={timing === t ? "active" : ""}
+              onClick={() => {
+                setTiming(t);
+                update("timing", t);
+              }}
+              key={t}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        {timing === "Pick a time" ? (
+          <label>
+            Start time
+            <input
+              required
+              type="datetime-local"
+              name="time"
+              min={localDate(new Date().toISOString())}
+              defaultValue={draft.time}
+              onChange={(e) => update("time", e.target.value)}
+            />
+          </label>
+        ) : (
+          <p className="field-hint">
+            {timing === "Now"
+              ? "Starts in about 5 minutes."
+              : "Starts about 2 hours from now."}
+          </p>
+        )}
         <label>
-          Cost
-          <input name="cost" placeholder="Free, or cost per person" />
+          Public meeting place
+          <select
+            required
+            name="place"
+            value={draft.place || defaultVenue}
+            onChange={(e) => update("place", e.target.value)}
+          >
+            <option value="" disabled>
+              Choose a public place
+            </option>
+            {venues.map((v) => (
+              <option key={v.name}>{v.name}</option>
+            ))}
+          </select>
         </label>
+        <p className="field-hint">
+          <MapPin size={13} /> Demo venue selection. Your personal location
+          isn’t shared.
+        </p>
         <label>
-          Accessibility
+          How many people, including you?
           <input
-            name="access"
-            placeholder="Step-free entrance, quiet space..."
+            type="number"
+            name="capacity"
+            required
+            min="2"
+            max="100"
+            value={draft.capacity ?? 8}
+            onChange={(e) => update("capacity", e.target.value)}
           />
         </label>
-      </div>
-      <button className="button full-width">
-        <Plus size={17} />
-        Create plan
+        <label>
+          A little more about it
+          <textarea
+            name="description"
+            maxLength={1500}
+            placeholder="All levels welcome. I’ll bring the ball..."
+            value={draft.description ?? post?.body ?? ""}
+            onChange={(e) => update("description", e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => setOptional(!optional)}
+        >
+          <Plus size={16} />
+          {optional
+            ? "Hide optional details"
+            : "Visibility, cost & accessibility"}
+        </button>
+        <div hidden={!optional} className="form-stack">
+          <label>
+            Who can discover this?
+            <select
+              name="visibility"
+              defaultValue={draft.visibility || "public"}
+              onChange={(e) => update("visibility", e.target.value)}
+            >
+              <option value="public">
+                Public · People exploring this area
+              </option>
+              <option value="private">Private · Only participants</option>
+            </select>
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              name="approval"
+              defaultChecked={!!draft.approval}
+              onChange={(e) => update("approval", e.target.checked)}
+            />
+            Approve join requests
+          </label>
+          <label>
+            Cost
+            <input
+              name="cost"
+              placeholder="Free, or cost per person"
+              defaultValue={draft.cost || ""}
+              onChange={(e) => update("cost", e.target.value)}
+            />
+          </label>
+          <label>
+            Accessibility
+            <input
+              name="access"
+              defaultValue={draft.access || ""}
+              onChange={(e) => update("access", e.target.value)}
+              placeholder="Step-free entrance, quiet space..."
+            />
+          </label>
+        </div>
+      </fieldset>
+      {preview && (
+        <section className="invitation-preview" aria-label="Invitation preview">
+          <div className="row">
+            <Avatar id={s.user} click={false} />
+            <span>
+              <strong>{me(s).name}</strong>
+              <small>is inviting people to join</small>
+            </span>
+          </div>
+          <span className="activity-label">
+            <Icon activity={preview.activity} size={14} />
+            {preview.activity}
+          </span>
+          <h2 tabIndex={-1} ref={previewHeading}>
+            {preview.title}
+          </h2>
+          {preview.description && <p>{preview.description}</p>}
+          <dl>
+            <div>
+              <dt>
+                <CalendarDays size={17} />
+                When
+              </dt>
+              <dd>{time(preview.time)}</dd>
+            </div>
+            <div>
+              <dt>
+                <MapPin size={17} />
+                Where
+              </dt>
+              <dd>{preview.place}</dd>
+            </div>
+            <div>
+              <dt>
+                <Users size={17} />
+                Room for
+              </dt>
+              <dd>
+                {preview.capacity - 1} more{" "}
+                {preview.capacity === 2 ? "person" : "people"}
+              </dd>
+            </div>
+            <div>
+              <dt>
+                <Globe size={17} />
+                Who can see it
+              </dt>
+              <dd>
+                {preview.visibility === "private"
+                  ? "Only participants"
+                  : "People exploring this area"}
+              </dd>
+            </div>
+            <div>
+              <dt>
+                <CheckCircle2 size={17} />
+                Joining
+              </dt>
+              <dd>
+                {preview.approval
+                  ? "You approve requests"
+                  : "Anyone who can see it can join"}
+              </dd>
+            </div>
+            <div>
+              <dt>Cost</dt>
+              <dd>{preview.cost}</dd>
+            </div>
+            <div>
+              <dt>Accessibility</dt>
+              <dd>{preview.access}</dd>
+            </div>
+          </dl>
+          <p className="invitation-chat-note">
+            <MessageCircle size={17} />
+            Everyone who joins gets a group chat to coordinate.
+          </p>
+          <Button
+            secondary
+            disabled={publishing}
+            onClick={() => {
+              setPreview(null);
+              requestAnimationFrame(() => invitationTitle.current?.focus());
+            }}
+          >
+            Edit details
+          </Button>
+        </section>
+      )}
+      <button className="button full-width" disabled={publishing}>
+        {publishing ? (
+          <LoaderCircle size={17} />
+        ) : preview ? (
+          <Send size={17} />
+        ) : (
+          <ArrowRight size={17} />
+        )}
+        {publishing
+          ? "Sharing…"
+          : preview
+            ? "Share invitation"
+            : "Preview invitation"}
       </button>
       <p className="form-footnote">This creates a demo plan on this device.</p>
     </form>
@@ -2828,7 +3058,7 @@ function Composer({ editId }: { editId?: string }) {
             className="text-button"
             onClick={() => go("/create-plan")}
           >
-            Plan something
+            Invite people
           </button>
         </div>
       )}
@@ -2875,7 +3105,7 @@ function ActivityDetail({ id }: { id: string }) {
             {following ? "Following activity" : "Follow activity"}
           </Button>
           <Button onClick={() => go("/create-plan/activity:" + id)}>
-            Plan something
+            Invite people
           </Button>
         </div>
       </div>
@@ -3023,6 +3253,10 @@ function ProfilePage({ id }: { id: string }) {
               <>
                 <Button secondary onClick={() => go("/onboarding")}>
                   Edit profile
+                </Button>
+                <Button secondary onClick={() => go("/presence")}>
+                  <Sun size={17} />
+                  {showPresence ? "Edit status" : "Set status"}
                 </Button>
                 <Button secondary onClick={() => go("/settings")}>
                   <Settings size={17} />
@@ -3602,11 +3836,15 @@ function Preferences() {
 function Presence() {
   const { s, act, toast, close } = useGuild();
   const current = s.presence[s.user];
+  const active = current && current.expires > Date.now();
+  const [saving, setSaving] = useState(false);
   return (
     <form
       className="detail-body form-stack"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (saving) return;
+        setSaving(true);
         const d = new FormData(e.currentTarget);
         if (
           await act({
@@ -3617,21 +3855,44 @@ function Presence() {
             place: d.get("place") || undefined,
           })
         ) {
-          toast("Your demo status is set and will expire automatically.");
+          toast("Status saved to your profile. It will clear automatically.");
           close();
         }
+        setSaving(false);
       }}
     >
       <div className="form-intro">
-        <strong>Let people know what you’re open to right now.</strong>
+        <strong>
+          {active
+            ? "Update your status."
+            : "Let your circles know you’re free."}
+        </strong>
         <span>
-          This is a temporary status, not a plan. It expires automatically and
-          never shares your moving location.
+          Add a short status to your profile, like “Open to coffee.” Choose who
+          sees it and when it clears.
         </span>
       </div>
+      {active && (
+        <div className="current-status-summary">
+          <Sun size={20} />
+          <span>
+            <strong>Open to {current.activity.toLowerCase()}</strong>
+            <small>
+              {current.audience} · Clears at{" "}
+              {new Date(current.expires).toLocaleTimeString("en-US", {
+                hour: "numeric",
+                minute: "2-digit",
+              })}
+            </small>
+          </span>
+        </div>
+      )}
       <label>
         Activity you’re open to
-        <select name="activity">
+        <select
+          name="activity"
+          defaultValue={active ? current.activity : "Coffee"}
+        >
           <option>Coffee</option>
           <option>Basketball</option>
           <option>Photography</option>
@@ -3640,42 +3901,58 @@ function Presence() {
       </label>
       <label>
         Who can see it?
-        <select name="audience">
+        <select
+          name="audience"
+          defaultValue={active ? current.audience : "My circles"}
+        >
           <option>My circles</option>
           <option>Everyone</option>
           <option>Only me</option>
         </select>
       </label>
       <label>
-        Automatically clear after
+        Clear this status after
         <select name="duration">
           <option value="30">30 minutes</option>
           <option value="60">1 hour</option>
           <option value="120">2 hours</option>
         </select>
       </label>
-      <label>
-        Optional public venue check-in
-        <select name="place">
-          <option value="">No check-in · Share availability only</option>
-          {venues.map((v) => (
-            <option key={v.name}>{v.name}</option>
-          ))}
-        </select>
-      </label>
-      <div className="inline-notice">
-        <MapPin size={19} />
-        This does not share a moving location or home address. Checking in is
-        separate from being online.
-      </div>
-      <button className="button">Share availability</button>
-      {current && current.expires > Date.now() && (
+      <details
+        className="venue-disclosure"
+        open={active && !!current.place ? true : undefined}
+      >
+        <summary>
+          <MapPin size={16} />
+          Add a public place <span>Optional</span>
+        </summary>
+        <label>
+          Where would you like to check in?
+          <select name="place" defaultValue={active ? current.place || "" : ""}>
+            <option value="">No check-in · Status only</option>
+            {venues.map((v) => (
+              <option key={v.name}>{v.name}</option>
+            ))}
+          </select>
+        </label>
+        <div className="inline-notice">
+          <MapPin size={19} />
+          This does not share a moving location or home address. Checking in is
+          separate from being online.
+        </div>
+      </details>
+      <button className="button" disabled={saving}>
+        {saving ? "Saving…" : "Save status"}
+      </button>
+      {active && (
         <Button
           secondary
-          onClick={() => {
-            act({ type: "presence", clear: true });
-            toast("Status cleared.");
-            close();
+          disabled={saving}
+          onClick={async () => {
+            if (await act({ type: "presence", clear: true })) {
+              toast("Status cleared.");
+              close();
+            }
           }}
         >
           Clear current status
@@ -4051,7 +4328,7 @@ function MapPage({ active }: { active: boolean }) {
             title="No plans in this area yet"
             body="Try another activity, expand your distance, or start something."
             action={
-              <Button onClick={() => go("/create-plan")}>Plan something</Button>
+              <Button onClick={() => go("/create-plan")}>Invite people</Button>
             }
           />
         )}
