@@ -85,7 +85,10 @@ export default function NearbyMap({
     const bins = new Map<string, Plan[]>();
     plans.forEach((p) => {
       const point = m.project([p.lat, p.lng], zoom);
-      const key = Math.round(point.x / 58) + "," + Math.round(point.y / 58);
+      const key =
+        p.id === selected
+          ? "selected:" + p.id
+          : Math.round(point.x / 58) + "," + Math.round(point.y / 58);
       bins.set(key, [...(bins.get(key) || []), p]);
     });
     const tooltip = (text: string) => {
@@ -111,7 +114,10 @@ export default function NearbyMap({
             keyboard: true,
           },
         )
-          .on("click", () => m.setView([p.lat, p.lng], zoom + 2))
+          .on("click", () => {
+            callbacks.current.onSelect(p.id);
+            m.setView([p.lat, p.lng], Math.min(19, zoom + 2));
+          })
           .addTo(group);
       } else {
         L.circleMarker([p.lat, p.lng], {

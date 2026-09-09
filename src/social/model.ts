@@ -671,6 +671,20 @@ export const seats = (p: Plan) =>
     p.capacity -
       Object.values(p.participants).filter((v) => v === "joined").length,
   );
+// An unspecified end uses a two-hour discovery window, not an attendance claim.
+export const planPhase = (
+  p: Plan,
+  now = Date.now(),
+): "upcoming" | "active" | "ended" | "cancelled" | "completed" => {
+  if (p.status !== "upcoming") return p.status;
+  const start = Date.parse(p.time);
+  const end = p.end ? Date.parse(p.end) : start + 2 * 3600000;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || now >= end)
+    return "ended";
+  return now >= start ? "active" : "upcoming";
+};
+export const planOpen = (p: Plan, now = Date.now()) =>
+  ["upcoming", "active"].includes(planPhase(p, now));
 export const canChat = (s: State, key: string) => {
   const [kind, id] = key.split(":");
   if (kind === "plan") {
@@ -767,8 +781,7 @@ export function transition(state: State, a: Action): State {
     case "joinPlan": {
       const p = s.plans.find((p) => p.id === a.id);
       if (!p || !visiblePlan(s, p)) fail("This plan is unavailable.");
-      if (p!.status !== "upcoming")
-        fail("This plan is no longer accepting participants.");
+      if (!planOpen(p!)) fail("This plan is no longer accepting participants.");
       if (["joined", "pending", "waitlisted"].includes(p!.participants[u]))
         return state;
       p!.participants[u] = p!.approval
@@ -799,7 +812,7 @@ export function transition(state: State, a: Action): State {
       if (p!.host === u) fail("Hosts can cancel their plan from Manage plan.");
       const was = p!.participants[u] === "joined";
       delete p!.participants[u];
-      if (was && p!.status === "upcoming") {
+      if (was && planOpen(p!)) {
         const waiting = Object.keys(p!.participants).find(
           (k) => p!.participants[k] === "waitlisted" && !blocked(s, k, p!.host),
         );
@@ -817,7 +830,7 @@ export function transition(state: State, a: Action): State {
     case "approvePlan": {
       const p = s.plans.find((p) => p.id === a.id);
       if (!p || p.host !== u) fail("Only the host can manage requests.");
-      if (p!.status !== "upcoming") fail("This plan is closed.");
+      if (!planOpen(p!)) fail("This plan is closed.");
       if (!["pending", "waitlisted"].includes(p!.participants[a.user]))
         fail("This request is no longer pending.");
       if (a.approve && seats(p!) === 0) fail("This plan is full.");
@@ -834,7 +847,7 @@ export function transition(state: State, a: Action): State {
     case "updatePlan": {
       const p = s.plans.find((p) => p.id === a.id);
       if (!p || p.host !== u) fail("Only the host can edit this plan.");
-      const update = a.patch;
+      const update = { ...a.patch };
       const allowed = [
         "time",
         "place",
@@ -843,6 +856,8 @@ export function transition(state: State, a: Action): State {
         "capacity",
         "lat",
         "lng",
+        "area",
+        "end",
       ];
       Object.keys(update).forEach((k) => {
         if (!allowed.includes(k)) fail("Unsupported plan change.");
@@ -861,6 +876,7 @@ export function transition(state: State, a: Action): State {
         fail("Choose a capacity between 2 and 100.");
       if (
         update.time &&
+        Date.parse(update.time) !== Date.parse(p!.time) &&
         (!Number.isFinite(Date.parse(update.time)) ||
           Date.parse(update.time) <= Date.now())
       )
@@ -871,8 +887,19 @@ export function transition(state: State, a: Action): State {
           Object.values(p!.participants).filter((v) => v === "joined").length
       )
         fail("Capacity cannot be less than the people already joined.");
+      if (update.time && p!.end && update.end === undefined) {
+        update.end = new Date(
+          Date.parse(update.time) + Date.parse(p!.end) - Date.parse(p!.time),
+        ).toISOString();
+      }
+      if (
+        update.end &&
+        (!Number.isFinite(Date.parse(update.end)) ||
+          Date.parse(update.end) <= Date.parse(update.time || p!.time))
+      )
+        fail("End time must be after the start.");
       Object.assign(p!, update);
-      if (p!.status === "upcoming" && update.capacity) {
+      if (planOpen(p!) && update.capacity) {
         for (const waiting of Object.keys(p!.participants)) {
           if (!seats(p!)) break;
           if (
@@ -904,6 +931,12 @@ export function transition(state: State, a: Action): State {
       break;
     }
     case "createPlan": {
+      if (
+        a.plan.end &&
+        (!Number.isFinite(Date.parse(a.plan.end)) ||
+          Date.parse(a.plan.end) <= Date.parse(a.plan.time))
+      )
+        fail("End time must be after the start.");
       if (!a.plan.title?.trim() || !a.plan.place?.trim() || !a.plan.activity)
         fail("Add a title, activity, and public meeting place.");
       if (

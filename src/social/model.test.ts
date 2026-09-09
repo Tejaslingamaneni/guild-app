@@ -11,9 +11,58 @@ import {
   blocked,
   publicPosts,
   dmKey,
+  planPhase,
+  planOpen,
 } from "./model";
 const as = (s: ReturnType<typeof seed>, user: string) =>
   transition(s, { type: "account", user });
+test("plan phases use exact boundaries and explicit end times", () => {
+  const p = seed().plans[0];
+  const start = Date.parse(p.time);
+  p.end = new Date(start + 3600000).toISOString();
+  assert.equal(planPhase(p, start - 1), "upcoming");
+  assert.equal(planPhase(p, start), "active");
+  assert.equal(planPhase(p, start + 3599999), "active");
+  assert.equal(planPhase(p, start + 3600000), "ended");
+  assert.equal(planOpen(p, start + 3600000), false);
+  p.status = "cancelled";
+  assert.equal(planPhase(p, start), "cancelled");
+  p.status = "completed";
+  assert.equal(planPhase(p, start - 1), "completed");
+});
+test("legacy plans expire without falsely marking them completed", () => {
+  const s = seed();
+  const p = s.plans[0];
+  p.time = new Date(Date.now() - 3 * 3600000).toISOString();
+  delete p.end;
+  assert.equal(planPhase(p), "ended");
+  assert.equal(p.status, "upcoming");
+  assert.throws(
+    () => transition(s, { type: "joinPlan", id: p.id }),
+    /no longer/,
+  );
+  assert.ok(canChat(as(s, p.host), "plan:" + p.id));
+});
+test("rescheduling preserves duration and rejects invalid end times", () => {
+  let s = as(seed(), "jordan");
+  const p = s.plans[0];
+  p.end = new Date(Date.parse(p.time) + 3600000).toISOString();
+  const time = new Date(Date.now() + 24 * 3600000).toISOString();
+  s = transition(s, { type: "updatePlan", id: p.id, patch: { time } });
+  assert.equal(
+    Date.parse(s.plans[0].end!) - Date.parse(s.plans[0].time),
+    3600000,
+  );
+  assert.throws(
+    () =>
+      transition(s, {
+        type: "updatePlan",
+        id: p.id,
+        patch: { end: new Date(Date.parse(time) - 1).toISOString() },
+      }),
+    /after the start/,
+  );
+});
 test("private circle invitations never publish their text to the area", () => {
   let s = as(seed(), "alex");
   s = transition(s, {

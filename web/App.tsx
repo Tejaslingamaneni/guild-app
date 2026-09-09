@@ -1,5 +1,6 @@
 import React, {
   useState,
+  useLayoutEffect,
   useEffect,
   useRef,
   useContext,
@@ -71,6 +72,8 @@ import {
   visibleCircle,
   visiblePlan,
   seats,
+  planPhase,
+  planOpen,
   canChat,
   conversation,
   publicPosts,
@@ -118,6 +121,22 @@ const navs = [
 function Icon({ activity, size = 18 }: { activity?: string; size?: number }) {
   const I = iconMap[activity || ""] || Activity;
   return <I size={size} />;
+}
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+function phaseLabel(p: Plan) {
+  return {
+    upcoming: "Upcoming",
+    active: "Happening now",
+    ended: "Ended",
+    completed: "Completed",
+    cancelled: "Cancelled",
+  }[planPhase(p)];
 }
 function time(iso: string) {
   const d = new Date(iso);
@@ -273,7 +292,7 @@ function Modal({
     return () => {
       document.body.style.overflow = scroll;
       document.removeEventListener("keydown", key);
-      prev?.focus();
+      prev?.focus({ preventScroll: true });
     };
   }, []);
   return (
@@ -319,9 +338,30 @@ export default function App() {
   const [s, setS] = useState<State>(initial);
   const [route, setRoute] = useState(location.hash.slice(1) || "/board");
   const [base, setBase] = useState(
-    navs.some((n) => route === "/" + n.name.toLowerCase()) ? route : "/board",
+    route.startsWith("/map/")
+      ? "/map"
+      : navs.some((n) => route === "/" + n.name.toLowerCase())
+        ? route
+        : "/board",
   );
   const [note, setNote] = useState("");
+  const scrollPositions = useRef<Record<string, number>>({});
+  const previousBase = useRef(base);
+  useEffect(() => {
+    const remember = () => {
+      scrollPositions.current[base] = window.scrollY;
+    };
+    window.addEventListener("scroll", remember, { passive: true });
+    return () => window.removeEventListener("scroll", remember);
+  }, [base]);
+  useLayoutEffect(() => {
+    if (previousBase.current === base) return;
+    previousBase.current = base;
+    window.scrollTo({
+      top: scrollPositions.current[base] || 0,
+      behavior: "instant",
+    });
+  }, [base]);
   const stateRef = useRef(s);
   stateRef.current = s;
   const timer = useRef<any>(null);
@@ -359,7 +399,8 @@ export default function App() {
     if (r === route) return;
     history.pushState({ guild: true }, "", "#" + r);
     setRoute(r);
-    if (navs.some((n) => r === "/" + n.name.toLowerCase())) setBase(r);
+    if (r.startsWith("/map/")) setBase("/map");
+    else if (navs.some((n) => r === "/" + n.name.toLowerCase())) setBase(r);
   };
   const close = () => {
     if (history.state?.guild) history.back();
@@ -369,7 +410,8 @@ export default function App() {
     const f = () => {
       const r = location.hash.slice(1) || "/board";
       setRoute(r);
-      if (navs.some((n) => r === "/" + n.name.toLowerCase())) setBase(r);
+      if (r.startsWith("/map/")) setBase("/map");
+      else if (navs.some((n) => r === "/" + n.name.toLowerCase())) setBase(r);
     };
     const storage = (e: StorageEvent) => {
       if (e.key === STORAGE && e.newValue) {
@@ -381,9 +423,11 @@ export default function App() {
       }
     };
     window.addEventListener("popstate", f);
+    window.addEventListener("hashchange", f);
     window.addEventListener("storage", storage);
     return () => {
       window.removeEventListener("popstate", f);
+      window.removeEventListener("hashchange", f);
       window.removeEventListener("storage", storage);
     };
   }, []);
@@ -418,9 +462,9 @@ export default function App() {
     document.title = `${route.startsWith("/plan/") ? "Plan" : base.slice(1).replace(/^./, (c) => c.toUpperCase())} · Guild`;
   }, [route, base]);
   const unread = s.notices.filter((n) => n.user === s.user && !n.read).length;
-  const detail = route !== base;
+  const detail = route !== base && !route.startsWith("/map/");
   const type = route.split("/")[1],
-    id = decodeURIComponent(route.split("/").slice(2).join("/"));
+    id = safeDecode(route.split("/").slice(2).join("/"));
   return (
     <Ctx.Provider value={{ s, act, go, close, toast, theme, setTheme }}>
       <div className="app-shell">
@@ -580,7 +624,14 @@ export default function App() {
                   {n.name === "Board" ? (
                     <Board />
                   ) : n.name === "Map" ? (
-                    <MapPage active={base === "/map"} />
+                    <MapPage
+                      active={base === "/map"}
+                      target={
+                        route.startsWith("/map/")
+                          ? safeDecode(route.slice(5))
+                          : ""
+                      }
+                    />
                   ) : n.name === "Plans" ? (
                     <PlansPage />
                   ) : n.name === "Circles" ? (
@@ -1118,6 +1169,7 @@ function PlanCard({
         <button className="plan-content" onClick={() => go("/plan/" + p.id)}>
           <span className="plan-time">
             <Clock size={14} />
+            {planPhase(p) === "active" ? "Happening now · " : ""}
             {time(p.time)}
           </span>
           <h3>{p.title}</h3>
@@ -1134,8 +1186,8 @@ function PlanCard({
               )}
             />
             <span className={"spots " + (!seats(p) ? "muted" : "")}>
-              {p.status !== "upcoming"
-                ? p.status
+              {!planOpen(p)
+                ? phaseLabel(p)
                 : joined
                   ? "You’re going"
                   : seats(p)
@@ -1155,12 +1207,12 @@ function PlanCard({
                 <MessageCircle size={15} />
                 Chat
               </>
-            ) : p.status === "upcoming" ? (
+            ) : planOpen(p) ? (
               <>
                 View plan <ArrowUpRight size={15} />
               </>
             ) : (
-              "View recap"
+              "View plan"
             )}
           </button>
         </div>
@@ -1173,9 +1225,7 @@ function RightRail() {
   const next = s.plans
     .filter(
       (p) =>
-        visiblePlan(s, p) &&
-        p.participants[s.user] === "joined" &&
-        p.status === "upcoming",
+        visiblePlan(s, p) && p.participants[s.user] === "joined" && planOpen(p),
     )
     .sort((a, b) => a.time.localeCompare(b.time))[0];
   return (
@@ -1302,14 +1352,14 @@ function PlansPage() {
     (p) =>
       visiblePlan(s, p) &&
       (filter === "Discover"
-        ? p.area === s.area && p.status === "upcoming"
+        ? p.area === s.area && planOpen(p)
         : filter === "Upcoming"
-          ? p.participants[s.user] === "joined" && p.status === "upcoming"
+          ? p.participants[s.user] === "joined" && planOpen(p)
           : filter === "Requests"
             ? ["pending", "waitlisted", "declined"].includes(
                 p.participants[s.user],
               )
-            : p.participants[s.user] === "joined" && p.status !== "upcoming"),
+            : p.participants[s.user] === "joined" && !planOpen(p)),
   );
   return (
     <>
@@ -1484,7 +1534,7 @@ function ActivitiesPage() {
                     p.activity === a.id &&
                     p.area === s.area &&
                     visiblePlan(s, p) &&
-                    p.status === "upcoming",
+                    planOpen(p),
                 ).length
               }{" "}
               nearby plans <ArrowUpRight size={15} />
@@ -1515,17 +1565,20 @@ function PlanDetail({ id }: { id: string }) {
   );
   const host = s.profiles.find((u) => u.id === p.host)!;
   const own = p.host === s.user;
-  const label = joined
-    ? "Open plan chat"
-    : status === "pending"
-      ? "Request pending"
-      : status === "waitlisted"
-        ? "On the waitlist"
-        : !seats(p)
-          ? "Join waitlist"
-          : p.approval
-            ? "Request to join"
-            : "Join plan";
+  const label =
+    !joined && !planOpen(p)
+      ? phaseLabel(p)
+      : joined
+        ? "Open plan chat"
+        : status === "pending"
+          ? "Request pending"
+          : status === "waitlisted"
+            ? "On the waitlist"
+            : !seats(p)
+              ? "Join waitlist"
+              : p.approval
+                ? "Request to join"
+                : "Join plan";
   return (
     <>
       <div className="detail-cover">
@@ -1547,11 +1600,11 @@ function PlanDetail({ id }: { id: string }) {
       <div className="detail-body">
         <div className="row spread">
           <span className="green-meta">
-            {p.status === "upcoming"
+            {planOpen(p)
               ? seats(p)
                 ? `${seats(p)} spots open`
                 : "Full · Waitlist open"
-              : p.status.toUpperCase()}
+              : phaseLabel(p)}
           </span>
           <button
             className="icon-button"
@@ -1570,15 +1623,18 @@ function PlanDetail({ id }: { id: string }) {
           <div>
             <CalendarDays size={21} />
             <span>
-              <strong>{time(p.time)}</strong>
+              <strong>
+                {planPhase(p) === "active" ? "Happening now · " : ""}
+                {time(p.time)}
+              </strong>
               <small>
                 {p.end
                   ? `Until ${new Date(p.end).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
-                  : "Come for a little while"}
+                  : "Open to join for 2 hours after the start"}
               </small>
             </span>
           </div>
-          <button onClick={() => go("/map")}>
+          <button onClick={() => go("/map/" + p.id)}>
             <MapPin size={21} />
             <span>
               <strong>{p.place}</strong>
@@ -1718,7 +1774,9 @@ function PlanDetail({ id }: { id: string }) {
                       time: new Date(d.get("time") as string).toISOString(),
                       place,
                       capacity: Number(d.get("capacity")),
-                      ...(venue ? { lat: venue.lat, lng: venue.lng } : {}),
+                      ...(venue
+                        ? { lat: venue.lat, lng: venue.lng, area: venue.area }
+                        : {}),
                     },
                   })
                 )
@@ -1800,7 +1858,7 @@ function PlanDetail({ id }: { id: string }) {
             The host declined your request. You can explore another plan.
           </div>
         )}
-        {p.status === "completed" && joined && (
+        {["completed", "ended"].includes(planPhase(p)) && joined && (
           <div className="recap-prompt">
             <h3>Good people, good memories.</h3>
             <p>Share a photo, thank the group, or make it a regular thing.</p>
@@ -1808,9 +1866,7 @@ function PlanDetail({ id }: { id: string }) {
               <Button secondary onClick={() => go("/compose")}>
                 Share a recap
               </Button>
-              <Button
-                onClick={() => go("/create-plan/" + (p.sourcePost || ""))}
-              >
+              <Button onClick={() => go("/create-plan/repeat:" + p.id)}>
                 Plan another
               </Button>
             </div>
@@ -1832,7 +1888,7 @@ function PlanDetail({ id }: { id: string }) {
           <Button
             disabled={
               !joined &&
-              (p.status !== "upcoming" ||
+              (!planOpen(p) ||
                 ["pending", "waitlisted", "declined"].includes(status))
             }
             onClick={async () => {
@@ -1918,7 +1974,7 @@ function CircleDetail({ id }: { id: string }) {
   const member = isMember(c, s.user);
   const moderate = c.owner === s.user || c.members[s.user] === "moderator";
   const plans = s.plans.filter(
-    (p) => p.circle === c.id && visiblePlan(s, p) && p.status === "upcoming",
+    (p) => p.circle === c.id && visiblePlan(s, p) && planOpen(p),
   );
   return (
     <>
@@ -2511,19 +2567,51 @@ const localDate = (iso: string) => {
 };
 function CreatePlan({ source }: { source?: string }) {
   const { s, act, go, toast } = useGuild();
+  const repeat = source?.startsWith("repeat:")
+    ? s.plans.find((p) => p.id === source.slice(7) && visiblePlan(s, p))
+    : undefined;
+  const draftKey = "create-plan:" + (source || "general");
   const post = s.posts.find((p) => p.id === source);
   const circle = source?.startsWith("circle:")
     ? source.split(":")[1]
-    : undefined;
+    : repeat?.circle &&
+        s.circles.some((c) => c.id === repeat.circle && isMember(c, s.user))
+      ? repeat.circle
+      : undefined;
   const activity = source?.startsWith("activity:")
     ? source.split(":")[1]
-    : post?.activity ||
+    : repeat?.activity ||
+      post?.activity ||
       s.circles.find((c) => c.id === circle)?.activity ||
       "Basketball";
   const [optional, setOptional] = useState(false);
   const [draft, setDraft] = useState<any>(() => {
     try {
-      return JSON.parse(s.drafts[s.user + ":create-plan"] || "{}");
+      return (
+        JSON.parse(s.drafts[s.user + ":" + draftKey] || "null") ||
+        (repeat
+          ? {
+              title: repeat.title,
+              activity: repeat.activity,
+              description: repeat.description,
+              place: repeat.place,
+              capacity: repeat.capacity,
+              visibility: repeat.visibility,
+              approval: repeat.approval,
+              cost: repeat.cost,
+              access: repeat.access,
+              duration: repeat.end
+                ? Math.max(
+                    1,
+                    Math.round(
+                      (Date.parse(repeat.end) - Date.parse(repeat.time)) /
+                        60000,
+                    ),
+                  )
+                : 120,
+            }
+          : {})
+      );
     } catch {
       return {};
     }
@@ -2563,12 +2651,12 @@ function CreatePlan({ source }: { source?: string }) {
       place: s.plans.find((p) => p.activity === starter.activity)?.place,
     };
     setDraft(next);
-    act({ type: "draft", key: "create-plan", value: JSON.stringify(next) });
+    act({ type: "draft", key: draftKey, value: JSON.stringify(next) });
   };
   const update = (k: string, v: any) => {
     const d = { ...draft, [k]: v };
     setDraft(d);
-    act({ type: "draft", key: "create-plan", value: JSON.stringify(d) });
+    act({ type: "draft", key: draftKey, value: JSON.stringify(d) });
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -2577,7 +2665,7 @@ function CreatePlan({ source }: { source?: string }) {
       setPublishing(true);
       const id = uid();
       if (await act({ type: "createPlan", id, plan: preview })) {
-        await act({ type: "draft", key: "create-plan", value: "" });
+        await act({ type: "draft", key: draftKey, value: "" });
         toast("Your invitation is ready. People can now join this demo plan.");
         go("/plan/" + id);
       }
@@ -2603,6 +2691,9 @@ function CreatePlan({ source }: { source?: string }) {
       activity: String(d.get("activity")),
       description: String(d.get("description") || post?.body || ""),
       time: date.toISOString(),
+      end: new Date(
+        date.getTime() + Number(d.get("duration") || 120) * 60000,
+      ).toISOString(),
       place: venue.name,
       lat: venue.lat,
       lng: venue.lng,
@@ -2613,7 +2704,8 @@ function CreatePlan({ source }: { source?: string }) {
       cost: String(d.get("cost") || "Free"),
       access: String(d.get("access") || "Ask the host about accessibility"),
       circle,
-      sourcePost: post?.id,
+      sourcePost: post?.id || repeat?.sourcePost,
+      photo: repeat?.photo,
     });
   };
   return (
@@ -2648,7 +2740,13 @@ function CreatePlan({ source }: { source?: string }) {
         hidden={!!preview}
         disabled={!!preview}
       >
-        {!post && !circle && (
+        {repeat && (
+          <div className="inline-notice">
+            <Repeat2 size={18} /> A fresh invitation with the same details.
+            Choose a new time; everyone joins separately.
+          </div>
+        )}
+        {!post && !circle && !repeat && (
           <div className="invitation-starters" aria-label="Invitation ideas">
             {starters.map((starter) => (
               <button
@@ -2699,7 +2797,7 @@ function CreatePlan({ source }: { source?: string }) {
               setDraft(next);
               act({
                 type: "draft",
-                key: "create-plan",
+                key: draftKey,
                 value: JSON.stringify(next),
               });
             }}
@@ -2797,6 +2895,29 @@ function CreatePlan({ source }: { source?: string }) {
             : "Visibility, cost & accessibility"}
         </button>
         <div hidden={!optional} className="form-stack">
+          <label>
+            How long?
+            <select
+              name="duration"
+              value={draft.duration || 120}
+              onChange={(e) => update("duration", Number(e.target.value))}
+            >
+              <option value="30">30 minutes</option>
+              {draft.duration &&
+                ![30, 60, 120, 180, 240, 480].includes(
+                  Number(draft.duration),
+                ) && (
+                  <option value={draft.duration}>
+                    {draft.duration} minutes
+                  </option>
+                )}
+              <option value="60">1 hour</option>
+              <option value="120">2 hours</option>
+              <option value="180">3 hours</option>
+              <option value="240">4 hours</option>
+              <option value="480">8 hours</option>
+            </select>
+          </label>
           <label>
             Who can discover this?
             <select
@@ -3101,7 +3222,7 @@ function ActivityDetail({ id }: { id: string }) {
     (p) =>
       p.activity === id &&
       p.area === s.area &&
-      p.status === "upcoming" &&
+      planOpen(p) &&
       visiblePlan(s, p) &&
       (pref !== "Free" || p.cost === "Free"),
   );
@@ -4322,29 +4443,58 @@ function SearchResults({ query }: { query: string }) {
     </div>
   );
 }
-function MapPage({ active }: { active: boolean }) {
+const areaCenters: Record<string, [number, number]> = {
+  "Mission District": [37.7594, -122.424],
+  "Twin Peaks": [37.7544, -122.4477],
+  "North Beach": [37.8003, -122.409],
+};
+function MapPage({ active, target }: { active: boolean; target: string }) {
   const { s, go, toast, theme } = useGuild();
   const [activity, setActivity] = useState("All");
   const [timing, setTiming] = useState("Any time");
   const [room, setRoom] = useState(false);
   const [radius, setRadius] = useState("5");
-  const [selected, setSelected] = useState<string>("basketball");
-  const [center, setCenter] = useState<[number, number]>([37.7594, -122.424]);
+  const [selected, setSelected] = useState<string>("");
+  const [center, setCenter] = useState<[number, number]>(
+    areaCenters[s.area] || areaCenters["Mission District"],
+  );
+  const [locating, setLocating] = useState(false);
+  const lastTarget = useRef("");
   const [moved, setMoved] = useState(false);
   const [pending, setPending] = useState<[number, number]>(center);
+  useEffect(() => {
+    setCenter(areaCenters[s.area] || areaCenters["Mission District"]);
+    setSelected("");
+    setMoved(false);
+    lastTarget.current = "";
+  }, [s.area]);
+  useEffect(() => {
+    if (!target || target === lastTarget.current) return;
+    lastTarget.current = target;
+    const p = s.plans.find((p) => p.id === target && visiblePlan(s, p));
+    if (!p) {
+      toast("This plan’s location is unavailable.");
+      return;
+    }
+    setCenter([p.lat, p.lng]);
+    setSelected(p.id);
+    setMoved(false);
+  }, [target, s.area]);
   const distance = (p: Plan) =>
     Math.hypot((p.lat - center[0]) * 111, (p.lng - center[1]) * 88);
   const plans = s.plans.filter(
     (p) =>
       visiblePlan(s, p) &&
-      p.status === "upcoming" &&
+      planOpen(p) &&
       (activity === "All" || p.activity === activity) &&
       (!room || seats(p) > 0) &&
       (timing !== "Today" ||
         new Date(p.time).toDateString() === new Date().toDateString()) &&
       distance(p) <= Number(radius),
   );
-  const item = plans.find((p) => p.id === selected);
+  const item = s.plans.find((p) => p.id === selected && visiblePlan(s, p));
+  const mapPlans =
+    item && !plans.some((p) => p.id === item.id) ? [item, ...plans] : plans;
   return (
     <>
       <PageHeading
@@ -4400,7 +4550,7 @@ function MapPage({ active }: { active: boolean }) {
       <div className="map-canvas">
         <NearbyMap
           theme={theme}
-          plans={plans}
+          plans={mapPlans}
           selected={selected}
           onSelect={setSelected}
           active={active}
@@ -4425,21 +4575,35 @@ function MapPage({ active }: { active: boolean }) {
         <button
           className="map-near-me icon-button"
           aria-label="Center map near me"
+          disabled={locating}
           onClick={() => {
-            navigator.geolocation?.getCurrentPosition(
+            if (!navigator.geolocation) {
+              toast("Location is unavailable. Choose an area or move the map.");
+              return;
+            }
+            setLocating(true);
+            navigator.geolocation.getCurrentPosition(
               (pos) => {
+                setLocating(false);
                 setCenter([pos.coords.latitude, pos.coords.longitude]);
+                setSelected("");
                 setMoved(false);
               },
-              () =>
+              () => {
+                setLocating(false);
                 toast(
                   "Location is unavailable. You can move the map or choose an area.",
-                ),
+                );
+              },
               { timeout: 8000 },
             );
           }}
         >
-          <Navigation size={20} />
+          {locating ? (
+            <LoaderCircle size={20} className="spin" />
+          ) : (
+            <Navigation size={20} />
+          )}
         </button>
         <div className="map-legend">
           <span>
@@ -4462,6 +4626,14 @@ function MapPage({ active }: { active: boolean }) {
       </div>
       {item && (
         <div className="selected-map-plan">
+          {!plans.some((p) => p.id === item.id) && (
+            <p className="small muted">
+              Showing your selected plan separately from the current filters.
+            </p>
+          )}
+          <button className="text-button" onClick={() => setSelected("")}>
+            Clear selected plan
+          </button>
           <PlanCard plan={item} compact />
         </div>
       )}
@@ -4480,6 +4652,7 @@ function MapPage({ active }: { active: boolean }) {
               <span>
                 <strong>{p.title}</strong>
                 <small>
+                  {planPhase(p) === "active" ? "Happening now · " : ""}
                   {time(p.time)} · {seats(p)} spots · about{" "}
                   {distance(p).toFixed(1)} km from search center
                 </small>

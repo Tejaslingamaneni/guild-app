@@ -15,6 +15,8 @@ Guild’s strongest direction is local belonging: an invitation leads to a conve
 
 ## Highest-priority remaining work
 
+Follow-up implemented: clock-based plan phases across web discovery, automatic join closure, duration selection, repeated invitations with isolated drafts, area-centered map navigation, selected-plan deep links, geolocation fallback, tab scroll restoration, malformed-link decoding, and a root recovery screen. Model regressions cover time boundaries and rescheduling duration. These changes were compiled and domain-tested; browser usability validation remains outstanding. The broader service and visual-system priorities below still apply.
+
 1. **Connected service foundation.** The new social experience is still a local demo. Client-side selectors and simulated identities are not backend security. Before real users: connect authenticated identities, implement database permissions, transact capacity changes on the server, and test restricted data with independent sessions. Do not market the current demo as production-ready.
 2. **Time-aware invitations.** Persisted sample plans can become stale. Introduce a consistent ended/active/upcoming policy across all five sections, clear expiry rules, cancellation recovery, and a repeat-plan flow that carries over the original details.
 3. **Geographic continuity.** Synchronize explicit area changes with the map and provide a direct “show this plan” target. Preserve map position when inspecting details. Handle unavailable geolocation and overlapping markers explicitly.

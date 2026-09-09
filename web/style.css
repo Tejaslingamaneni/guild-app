@@ -3862,3 +3862,50 @@ html[data-theme="dark"] .leaflet-tooltip {
   border-color: #46554c;
   color: #f2f7f3;
 }
+.tabs.standalone {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.tabs.standalone > button {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+.map-filters select {
+  min-height: 44px;
+}
+.selected-map-plan > .text-button {
+  min-height: 44px;
+  margin-bottom: 8px;
+}
+html[data-theme="dark"] .map-legend,
+html[data-theme="dark"] .map-error {
+  background: #202825;
+  color: #edf3ef;
+  border-color: #46554c;
+}
+html[data-theme="dark"] .leaflet-control-zoom a {
+  background: #202825;
+  color: #edf3ef;
+  border-color: #46554c;
+}
+@media (max-width: 600px) {
+  .map-list-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .detail-body .row {
+    flex-wrap: wrap;
+  }
+  .request-card,
+  .message-main,
+  .plan-card-body {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .form-stack input,
+  .form-stack select,
+  .form-stack textarea {
+    font-size: 1rem;
+  }
+}
