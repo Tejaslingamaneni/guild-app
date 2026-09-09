@@ -651,8 +651,10 @@ export const blocked = (s: State, a: string, b = s.user) =>
   !!s.blocks[a]?.includes(b) || !!s.blocks[b]?.includes(a);
 export const isMember = (c: Circle, u: string) =>
   !!c.members[u] && c.members[u] !== "pending";
-export const visibleCircle = (s: State, c: Circle) =>
-  !blocked(s, c.owner) && (c.visibility !== "private" || isMember(c, s.user));
+export const visibleCircle = (s: State, c: Circle | undefined) =>
+  !!c &&
+  !blocked(s, c.owner) &&
+  (c.visibility !== "private" || isMember(c, s.user));
 export const visiblePlan = (s: State, p: Plan) =>
   !blocked(s, p.host) &&
   (p.visibility !== "private" ||
@@ -699,6 +701,13 @@ export const publicPosts = (s: State) =>
   s.posts.filter(
     (p) =>
       !blocked(s, p.author) &&
+      (!p.plan ||
+        s.plans.some(
+          (plan) =>
+            plan.id === p.plan &&
+            plan.visibility === "public" &&
+            visiblePlan(s, plan),
+        )) &&
       (!p.circle ||
         s.circles.some(
           (c) =>
@@ -839,6 +848,11 @@ export function transition(state: State, a: Action): State {
         if (!allowed.includes(k)) fail("Unsupported plan change.");
       });
       if (
+        update.status &&
+        !["upcoming", "cancelled", "completed"].includes(update.status)
+      )
+        fail("Choose a valid plan status.");
+      if (
         update.capacity !== undefined &&
         (!Number.isInteger(update.capacity) ||
           update.capacity < 2 ||
@@ -858,8 +872,28 @@ export function transition(state: State, a: Action): State {
       )
         fail("Capacity cannot be less than the people already joined.");
       Object.assign(p!, update);
+      if (p!.status === "upcoming" && update.capacity) {
+        for (const waiting of Object.keys(p!.participants)) {
+          if (!seats(p!)) break;
+          if (
+            p!.participants[waiting] === "waitlisted" &&
+            !blocked(s, waiting, p!.host)
+          ) {
+            p!.participants[waiting] = "joined";
+            notice(
+              waiting,
+              `A spot opened up — you’re in ${p!.title}.`,
+              `/plan/${p!.id}`,
+            );
+          }
+        }
+      }
       Object.keys(p!.participants)
-        .filter((k) => k !== u && p!.participants[k] === "joined")
+        .filter(
+          (k) =>
+            k !== u &&
+            ["joined", "pending", "waitlisted"].includes(p!.participants[k]),
+        )
         .forEach((k) =>
           notice(
             k,
@@ -877,7 +911,11 @@ export function transition(state: State, a: Action): State {
         new Date(a.plan.time).getTime() <= Date.now()
       )
         fail("Choose a future start time.");
-      if (!(a.plan.capacity >= 2 && a.plan.capacity <= 100))
+      if (!(
+        Number.isInteger(a.plan.capacity) &&
+        a.plan.capacity >= 2 &&
+        a.plan.capacity <= 100
+      ))
         fail("Choose a capacity between 2 and 100.");
       if (a.plan.circle) {
         const c = s.circles.find((c) => c.id === a.plan.circle);
@@ -892,7 +930,15 @@ export function transition(state: State, a: Action): State {
         status: "upcoming",
       };
       s.plans.unshift(plan);
-      if (plan.visibility === "public")
+      if (s.plans.filter((p) => p.id === plan.id).length > 1)
+        fail("This plan already exists.");
+      if (
+        plan.visibility === "public" &&
+        (!plan.circle ||
+          s.circles.some(
+            (c) => c.id === plan.circle && c.visibility === "public",
+          ))
+      )
         s.posts.unshift({
           id: id(),
           author: u,
@@ -901,6 +947,7 @@ export function transition(state: State, a: Action): State {
           activity: plan.activity,
           kind: "plan",
           plan: plan.id,
+          circle: plan.circle,
           created: new Date().toISOString(),
           likes: [],
           saved: [],
@@ -1027,21 +1074,29 @@ export function transition(state: State, a: Action): State {
     }
     case "reactMessage": {
       const list = a.post
-        ? s.replies[a.post]
+        ? publicPosts(s).some((p) => p.id === a.post)
+          ? s.replies[a.post]
+          : null
         : canChat(s, a.key)
           ? s.messages[a.key]
           : null;
       const msg = list?.find((m) => m.id === a.id);
-      if (!msg) fail("This message is unavailable.");
+      if (!msg || blocked(s, msg.author)) fail("This message is unavailable.");
       msg!.reactions = msg!.reactions.includes(u)
         ? msg!.reactions.filter((x) => x !== u)
         : [...msg!.reactions, u];
       break;
     }
     case "dmRequest": {
-      if (a.user === u || blocked(s, a.user))
+      if (
+        a.user === u ||
+        !s.profiles.some((p) => p.id === a.user) ||
+        blocked(s, a.user)
+      )
         fail("This profile is unavailable.");
       const key = dmKey(u, a.user);
+      if (s.requests[key] === "declined")
+        fail("This message request was declined.");
       if (!s.requests[key]) {
         s.requests[key] = "pending";
         s.messages[key] = [
@@ -1058,7 +1113,10 @@ export function transition(state: State, a: Action): State {
     case "acceptRequest": {
       const first = s.messages[a.key]?.[0];
       if (
-        !a.key.includes(u) ||
+        !a.key.startsWith("dm:") ||
+        a.key.slice(3).split("~").length !== 2 ||
+        !a.key.slice(3).split("~").includes(u) ||
+        s.requests[a.key] !== "pending" ||
         !first ||
         first.author === u ||
         blocked(s, first.author)

@@ -344,7 +344,11 @@ export default function App() {
   }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("guild.theme", theme);
+    try {
+      localStorage.setItem("guild.theme", theme);
+    } catch {
+      /* Theme still works for this session. */
+    }
   }, [theme]);
   const toast = (text: string) => {
     setNote(text);
@@ -476,6 +480,9 @@ export default function App() {
             </button>
           </div>
           <div className="side-bottom">
+            <button className="theme-switcher" onClick={() => go("/saved")}>
+              <Bookmark size={16} /> Saved posts
+            </button>
             <button
               className="theme-switcher"
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -664,6 +671,10 @@ export default function App() {
             <Onboarding />
           ) : type === "notifications" ? (
             <Notifications />
+          ) : type === "saved" ? (
+            <SavedPosts />
+          ) : type === "message-request" ? (
+            <MessageRequest id={id} />
           ) : type === "messages" ? (
             <Messages />
           ) : type === "settings" ? (
@@ -2159,6 +2170,16 @@ function Chat({ id, embedded = false }: { id: string; embedded?: boolean }) {
           )?.name;
   const allowed = canChat(s, id);
   const messages = conversation(s, id);
+  const latestMessage = messages.at(-1)?.id;
+  useEffect(() => {
+    if (
+      allowed &&
+      latestMessage &&
+      s.drafts[s.user + ":read:" + id] !== latestMessage
+    ) {
+      act({ type: "draft", key: "read:" + id, value: latestMessage });
+    }
+  }, [id, s.user, allowed, latestMessage]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [messages.length]);
@@ -3262,6 +3283,10 @@ function ProfilePage({ id }: { id: string }) {
                   <Settings size={17} />
                   Preferences
                 </Button>
+                <Button secondary onClick={() => go("/saved")}>
+                  <Bookmark size={17} />
+                  Saved posts
+                </Button>
               </>
             ) : (
               <>
@@ -3275,11 +3300,7 @@ function ProfilePage({ id }: { id: string }) {
                     const key = dmKey(s.user, id);
                     if (s.requests[key] === "accepted") go("/chat/" + key);
                     else {
-                      await act({ type: "dmRequest", user: id });
-                      toast(
-                        "Message request saved. Switch to their demo profile to respond.",
-                      );
-                      go("/messages");
+                      go("/message-request/" + id);
                     }
                   }}
                 >
@@ -3524,6 +3545,122 @@ function AreaPicker() {
     </div>
   );
 }
+function SavedPosts() {
+  const { s, go } = useGuild();
+  const posts = publicPosts(s).filter((p) => p.saved.includes(s.user));
+  return (
+    <div className="detail-body">
+      <h2>Saved posts</h2>
+      <p className="muted">
+        Conversations and invitations you want to come back to. Only you can see
+        this collection.
+      </p>
+      {posts.map((post) => (
+        <PostCard key={post.id} post={post} />
+      ))}
+      {!posts.length && (
+        <Empty
+          title="Keep something for later"
+          body="Tap the bookmark on a post to find it here."
+          action={
+            <Button onClick={() => go("/board")}>Explore the Board</Button>
+          }
+        />
+      )}
+    </div>
+  );
+}
+function MessageRequest({ id }: { id: string }) {
+  const { s, act, go } = useGuild();
+  const key = dmKey(s.user, id);
+  const [body, setBody] = useState(s.drafts[s.user + ":request:" + id] || "");
+  const [sending, setSending] = useState(false);
+  const person = s.profiles.find((p) => p.id === id);
+  if (!person || blocked(s, id))
+    return (
+      <Empty
+        title="Profile unavailable"
+        body="This conversation isn’t available."
+      />
+    );
+  const status = s.requests[key];
+  if (status)
+    return (
+      <div className="detail-body">
+        <Empty
+          title={
+            status === "pending"
+              ? "Request pending"
+              : status === "declined"
+                ? "Request declined"
+                : "You’re connected"
+          }
+          body={
+            status === "pending"
+              ? "You can chat after the recipient accepts. Requests in this demo stay on this device."
+              : status === "declined"
+                ? "You can’t send another request to this person."
+                : "Your conversation is ready."
+          }
+          action={
+            <Button
+              onClick={() =>
+                go(status === "accepted" ? "/chat/" + key : "/messages")
+              }
+            >
+              Open messages
+            </Button>
+          }
+        />
+      </div>
+    );
+  return (
+    <form
+      className="detail-body"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (sending) return;
+        setSending(true);
+        if (await act({ type: "dmRequest", user: id, body })) {
+          await act({ type: "draft", key: "request:" + id, value: "" });
+          go("/messages");
+        }
+        setSending(false);
+      }}
+    >
+      <h2>Say hello to {person.name.split(" ")[0]}</h2>
+      <p className="muted">
+        Introduce yourself or mention an activity you share. They’ll decide
+        whether to accept your message request.
+      </p>
+      <label>
+        Your message
+        <textarea
+          autoFocus
+          required
+          maxLength={2500}
+          rows={5}
+          value={body}
+          onChange={(e) => {
+            setBody(e.target.value);
+            act({ type: "draft", key: "request:" + id, value: e.target.value });
+          }}
+          placeholder="Hey! I saw your photography post…"
+        />
+      </label>
+      <button
+        type="submit"
+        className="button"
+        disabled={!body.trim() || sending}
+      >
+        {sending ? "Sending…" : "Send message request"}
+      </button>
+      <p className="small muted">
+        Local demo: no message is sent outside this device.
+      </p>
+    </form>
+  );
+}
 function Messages() {
   const { s, act, go, toast } = useGuild();
   const [tab, setTab] = useState("All");
@@ -3565,9 +3702,16 @@ function Messages() {
   ];
   const requests = Object.keys(s.requests).filter(
     (k) =>
-      k.includes(s.user) &&
+      k.slice(3).split("~").includes(s.user) &&
       s.requests[k] === "pending" &&
-      !blocked(s, s.messages[k]?.[0]?.author),
+      !!s.messages[k]?.[0] &&
+      !blocked(
+        s,
+        k
+          .slice(3)
+          .split("~")
+          .find((u) => u !== s.user)!,
+      ),
   );
   return (
     <div className="detail-body">
@@ -3577,7 +3721,7 @@ function Messages() {
         </div>
       )}
       <div className="tabs standalone">
-        {["All", "Plans", "Circles", "Requests"].map((t) => (
+        {["All", "Plans", "Circles", "Direct", "Requests"].map((t) => (
           <button
             className={tab === t ? "active" : ""}
             onClick={() => setTab(t)}
@@ -3592,7 +3736,20 @@ function Messages() {
       </div>
       {tab !== "Requests"
         ? items
-            .filter((i) => tab === "All" || i.type === tab.slice(0, -1))
+            .filter(
+              (i) =>
+                tab === "All" ||
+                i.type === (tab === "Direct" ? tab : tab.slice(0, -1)),
+            )
+            .sort(
+              (a, b) =>
+                Date.parse(
+                  conversation(s, b.key).at(-1)?.created || "1970-01-01",
+                ) -
+                Date.parse(
+                  conversation(s, a.key).at(-1)?.created || "1970-01-01",
+                ),
+            )
             .map((i) => {
               const messages = conversation(s, i.key),
                 last = messages.at(-1);
@@ -3680,7 +3837,13 @@ function Messages() {
               </div>
             );
           })}
-      {(tab === "Requests" ? !requests.length : !items.length) && (
+      {(tab === "Requests"
+        ? !requests.length
+        : !items.some(
+            (i) =>
+              tab === "All" ||
+              i.type === (tab === "Direct" ? tab : tab.slice(0, -1)),
+          )) && (
         <Empty
           title="A hello starts here"
           body="Join a plan, enter a circle, or send a message request from someone’s profile."
@@ -4160,7 +4323,7 @@ function SearchResults({ query }: { query: string }) {
   );
 }
 function MapPage({ active }: { active: boolean }) {
-  const { s, go, toast } = useGuild();
+  const { s, go, toast, theme } = useGuild();
   const [activity, setActivity] = useState("All");
   const [timing, setTiming] = useState("Any time");
   const [room, setRoom] = useState(false);
@@ -4236,6 +4399,7 @@ function MapPage({ active }: { active: boolean }) {
       </div>
       <div className="map-canvas">
         <NearbyMap
+          theme={theme}
           plans={plans}
           selected={selected}
           onSelect={setSelected}

@@ -12,6 +12,17 @@
       content="Find your people. Discover nearby plans, enter a conversation, and belong to a local circle with Guild."
     />
     <title>Guild — Your people, nearby</title>
+    <script>
+      try {
+        const saved = localStorage.getItem("guild.theme");
+        document.documentElement.dataset.theme =
+          saved === "light" || saved === "dark"
+            ? saved
+            : matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

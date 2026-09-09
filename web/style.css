@@ -3841,3 +3841,24 @@ textarea {
     font-size: 0.75rem;
   }
 }
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+html[data-theme="dark"] .circle-tabs,
+html[data-theme="dark"] .segmented {
+  background: #202825;
+  border-color: #3b4741;
+}
+html[data-theme="dark"] .segmented > button.active {
+  background: #35483e;
+  color: #f2f7f3;
+}
+html[data-theme="dark"] .own-message .message-main {
+  background: #294638;
+  color: #f2f7f3;
+}
+html[data-theme="dark"] .leaflet-tooltip {
+  background: #202825;
+  border-color: #46554c;
+  color: #f2f7f3;
+}

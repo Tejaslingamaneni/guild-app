@@ -9,6 +9,7 @@ export default function NearbyMap({
   active,
   center,
   onMove,
+  theme,
 }: {
   plans: Plan[];
   selected: string;
@@ -16,10 +17,12 @@ export default function NearbyMap({
   active: boolean;
   center: [number, number];
   onMove: (c: [number, number]) => void;
+  theme: "light" | "dark";
 }) {
   const container = useRef<HTMLDivElement>(null),
     map = useRef<L.Map | null>(null),
     layer = useRef<L.LayerGroup | null>(null);
+  const tiles = useRef<L.TileLayer | null>(null);
   const [error, setError] = useState(false);
   const callbacks = useRef({ onMove, onSelect });
   callbacks.current = { onMove, onSelect };
@@ -32,7 +35,7 @@ export default function NearbyMap({
     }).setView(center, 14);
     map.current = m;
     L.control.zoom({ position: "topright" }).addTo(m);
-    L.tileLayer(
+    tiles.current = L.tileLayer(
       "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
       {
         attribution:
@@ -53,6 +56,12 @@ export default function NearbyMap({
       map.current = null;
     };
   }, []);
+  useEffect(() => {
+    setError(false);
+    tiles.current?.setUrl(
+      `https://{s}.basemaps.cartocdn.com/${theme === "dark" ? "dark_all" : "light_all"}/{z}/{x}/{y}{r}.png`,
+    );
+  }, [theme]);
   useEffect(() => {
     if (active) setTimeout(() => map.current?.invalidateSize(), 50);
   }, [active]);
@@ -79,6 +88,11 @@ export default function NearbyMap({
       const key = Math.round(point.x / 58) + "," + Math.round(point.y / 58);
       bins.set(key, [...(bins.get(key) || []), p]);
     });
+    const tooltip = (text: string) => {
+      const node = document.createElement("span");
+      node.textContent = text;
+      return node;
+    };
     bins.forEach((items) => {
       const p = items[0];
       if (items.length > 1) {
@@ -107,7 +121,7 @@ export default function NearbyMap({
           fillColor: "#fff",
           fillOpacity: 0.5,
         })
-          .bindTooltip(p.place + " · Public venue")
+          .bindTooltip(tooltip(p.place + " · Public venue"))
           .addTo(group);
         const marker = L.marker([p.lat, p.lng], {
           icon: L.divIcon({
@@ -121,7 +135,10 @@ export default function NearbyMap({
         })
           .on("click", () => callbacks.current.onSelect(p.id))
           .addTo(group);
-        marker.bindTooltip(p.title, { direction: "top", offset: [0, -35] });
+        marker.bindTooltip(tooltip(p.title), {
+          direction: "top",
+          offset: [0, -35],
+        });
       }
     });
   }, [plans, selected, zoom]);

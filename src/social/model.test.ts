@@ -14,6 +14,79 @@ import {
 } from "./model";
 const as = (s: ReturnType<typeof seed>, user: string) =>
   transition(s, { type: "account", user });
+test("private circle invitations never publish their text to the area", () => {
+  let s = as(seed(), "alex");
+  s = transition(s, {
+    type: "createPlan",
+    id: "private-meet",
+    plan: {
+      ...s.plans[1],
+      circle: "private-club",
+      visibility: "public",
+      time: new Date(Date.now() + 3600000).toISOString(),
+    },
+  });
+  assert.ok(!s.posts.some((p) => p.plan === "private-meet"));
+  s.posts.push({
+    ...s.posts[0],
+    id: "legacy-leak",
+    plan: "private-meet",
+    circle: undefined,
+  });
+  assert.ok(!publicPosts(as(s, "maya")).some((p) => p.id === "legacy-leak"));
+});
+test("hidden replies cannot be reacted to by identifier", () => {
+  const s = seed();
+  s.posts[0].circle = "private-club";
+  s.replies[s.posts[0].id] = [
+    {
+      id: "hidden",
+      author: "alex",
+      body: "Private",
+      created: new Date().toISOString(),
+      reactions: [],
+    },
+  ];
+  assert.throws(
+    () =>
+      transition(s, {
+        type: "reactMessage",
+        post: s.posts[0].id,
+        id: "hidden",
+      }),
+    /unavailable/,
+  );
+});
+test("capacity increases promote waitlisted people without overfilling", () => {
+  let s = transition(seed(), { type: "joinPlan", id: "study" });
+  s = transition(as(s, "ava"), {
+    type: "updatePlan",
+    id: "study",
+    patch: { capacity: 3 },
+  });
+  assert.equal(
+    s.plans.find((p) => p.id === "study")!.participants.maya,
+    "joined",
+  );
+  assert.equal(seats(s.plans.find((p) => p.id === "study")!), 0);
+});
+test("request identity uses exact participants and declined requests stay closed", () => {
+  let s = transition(seed(), {
+    type: "dmRequest",
+    user: "alex",
+    body: "Hello",
+  });
+  const key = dmKey("maya", "alex");
+  s = transition(as(s, "alex"), { type: "acceptRequest", key, accept: false });
+  assert.throws(
+    () => transition(s, { type: "acceptRequest", key, accept: true }),
+    /recipient/,
+  );
+  assert.throws(
+    () => transition(as(s, "maya"), { type: "dmRequest", user: "alex" }),
+    /declined/,
+  );
+});
 test("core journey: same plan, chat, circle, and ongoing community", () => {
   let s = seed();
   assert.equal(canChat(s, "plan:basketball"), false);
