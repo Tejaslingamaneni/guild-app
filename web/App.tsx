@@ -345,6 +345,7 @@ export default function App() {
         : "/board",
   );
   const [note, setNote] = useState("");
+  const [noteError, setNoteError] = useState(false);
   const scrollPositions = useRef<Record<string, number>>({});
   const previousBase = useRef(base);
   useEffect(() => {
@@ -390,7 +391,8 @@ export default function App() {
       /* Theme still works for this session. */
     }
   }, [theme]);
-  const toast = (text: string) => {
+  const toast = (text: string, error = false) => {
+    setNoteError(error);
     setNote(text);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setNote(""), 4200);
@@ -449,7 +451,12 @@ export default function App() {
         return true;
       } catch (e) {
         toast(
-          e instanceof Error ? e.message : "Couldn’t save. Please try again.",
+          e instanceof Error && e.name === "QuotaExceededError"
+            ? "This device is out of storage. Remove a photo or free some browser storage, then try again."
+            : e instanceof Error
+              ? e.message
+              : "Couldn’t save. Please try again.",
+          true,
         );
         return false;
       }
@@ -461,7 +468,9 @@ export default function App() {
   useEffect(() => {
     document.title = `${route.startsWith("/plan/") ? "Plan" : base.slice(1).replace(/^./, (c) => c.toUpperCase())} · Guild`;
   }, [route, base]);
-  const unread = s.notices.filter((n) => n.user === s.user && !n.read).length;
+  const unread = s.notices.filter(
+    (n) => n.user === s.user && !n.read && (!n.actor || !blocked(s, n.actor)),
+  ).length;
   const detail = route !== base && !route.startsWith("/map/");
   const type = route.split("/")[1],
     id = safeDecode(route.split("/").slice(2).join("/"));
@@ -748,8 +757,11 @@ export default function App() {
         </Modal>
       )}
       {note && (
-        <div className="toast" role="status">
-          <CheckCircle2 size={19} />
+        <div
+          className={"toast" + (noteError ? " toast-error" : "")}
+          role={noteError ? "alert" : "status"}
+        >
+          {noteError ? <Flag size={19} /> : <CheckCircle2 size={19} />}
           {note}
           <button
             className="icon-button"
@@ -1919,7 +1931,7 @@ function PlanDetail({ id }: { id: string }) {
           </button>
         )}
       </div>
-      {joined && !s.preferences[s.user + ":plan-notifications"] && (
+      {joined && s.preferences[s.user + ":plan-notifications"] === false && (
         <div className="notification-prompt">
           <Bell size={16} />
           <span>Keep up with changes to your plan.</span>
@@ -2209,12 +2221,61 @@ function CircleDetail({ id }: { id: string }) {
     </>
   );
 }
+function useSavedDraft(key: string, initial: any) {
+  const { s, act } = useGuild();
+  const [draft, setDraft] = useState<any>(() => {
+    try {
+      return JSON.parse(s.drafts[s.user + ":rich:" + key] || "null") || initial;
+    } catch {
+      return initial;
+    }
+  });
+  const current = useRef(draft);
+  const [failed, setFailed] = useState(false);
+  const update = (patch: any) => {
+    const next = { ...current.current, ...patch };
+    current.current = next;
+    setDraft(next);
+    act({
+      type: "draft",
+      key: "rich:" + key,
+      value: JSON.stringify(next),
+    }).then((ok) => setFailed(!ok));
+  };
+  return { draft, update, failed, retry: () => update({}) };
+}
+function DraftStatus({
+  failed,
+  retry,
+}: {
+  failed: boolean;
+  retry: () => void;
+}) {
+  return failed ? (
+    <p role="alert" className="inline-notice">
+      Your draft couldn’t be saved. Keep this screen open.{" "}
+      <button className="text-button" type="button" onClick={retry}>
+        Try saving again
+      </button>
+    </p>
+  ) : null;
+}
 function Chat({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const { s, act, go, toast } = useGuild();
-  const [body, setBody] = useState(s.drafts[s.user + ":" + id] || "");
-  const [reply, setReply] = useState<Message | null>(null);
-  const [photo, setPhoto] = useState<string>();
+  const saved = useSavedDraft(id, {
+    body: s.drafts[s.user + ":" + id] || "",
+    reply: null,
+    photo: null,
+  });
+  const { body, reply, photo } = saved.draft;
+  const setBody = (body: string) => saved.update({ body });
+  const setReply = (reply: Message | null) => saved.update({ reply });
+  const setPhoto = (photo?: string) => saved.update({ photo: photo || null });
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [newMessages, setNewMessages] = useState(false);
   const [kind, target] = id.split(":");
   const title =
     kind === "plan"
@@ -2230,14 +2291,18 @@ function Chat({ id, embedded = false }: { id: string; embedded?: boolean }) {
   useEffect(() => {
     if (
       allowed &&
+      atBottom &&
       latestMessage &&
       s.drafts[s.user + ":read:" + id] !== latestMessage
     ) {
       act({ type: "draft", key: "read:" + id, value: latestMessage });
     }
-  }, [id, s.user, allowed, latestMessage]);
+  }, [id, s.user, allowed, latestMessage, atBottom]);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest" });
+    if (atBottom || messages.at(-1)?.author === s.user) {
+      end.current?.scrollIntoView({ block: "nearest" });
+      setNewMessages(false);
+    } else setNewMessages(true);
   }, [messages.length]);
   if (!allowed)
     return (
@@ -2263,12 +2328,24 @@ function Chat({ id, embedded = false }: { id: string; embedded?: boolean }) {
     );
   const send = async (e: FormEvent) => {
     e.preventDefault();
-    if (await act({ type: "send", key: id, body, replyTo: reply?.id, photo })) {
-      setBody("");
-      setReply(null);
-      setPhoto(undefined);
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    if (
+      await act({
+        type: "send",
+        messageId: uid(),
+        key: id,
+        body,
+        replyTo: reply?.id,
+        photo,
+      })
+    ) {
+      saved.update({ body: "", reply: null, photo: null });
       act({ type: "draft", key: id, value: "" });
     }
+    sending.current = false;
+    setBusy(false);
   };
   return (
     <div className={"chat " + (embedded ? "embedded" : "")}>
@@ -2302,7 +2379,15 @@ function Chat({ id, embedded = false }: { id: string; embedded?: boolean }) {
           <ChevronRight size={17} />
         </button>
       )}
-      <div className="chat-history">
+      <div
+        className="chat-history"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+          setAtBottom(nearEnd);
+          if (nearEnd) setNewMessages(false);
+        }}
+      >
         <div className="chat-date">DEMO CONVERSATION</div>
         {messages.map((m, i) => (
           <MessageRow
@@ -2324,6 +2409,18 @@ function Chat({ id, embedded = false }: { id: string; embedded?: boolean }) {
         )}
         <div ref={end} />
       </div>
+      {newMessages && (
+        <button
+          className="new-posts"
+          onClick={() => {
+            end.current?.scrollIntoView({ block: "nearest" });
+            setAtBottom(true);
+            setNewMessages(false);
+          }}
+        >
+          New messages ↓
+        </button>
+      )}
       {reply && (
         <div className="replying-to">
           Replying to {s.profiles.find((p) => p.id === reply.author)?.name}
@@ -2358,17 +2455,17 @@ function Chat({ id, embedded = false }: { id: string; embedded?: boolean }) {
           value={body}
           onChange={(e) => {
             setBody(e.target.value);
-            act({ type: "draft", key: id, value: e.target.value });
           }}
         />
         <button
           className="send-button"
-          disabled={!body.trim() && !photo}
+          disabled={busy || (!body.trim() && !photo)}
           aria-label="Send message"
         >
           <Send size={19} />
         </button>
       </form>
+      <DraftStatus failed={saved.failed} retry={saved.retry} />
       <p className="chat-footnote">
         Local demo · Messages are stored on this device. No live connection.
       </p>
@@ -2389,6 +2486,12 @@ function MessageRow({
   const { s, go } = useGuild();
   const p = s.profiles.find((p) => p.id === m.author)!;
   const parent = context.find((x) => x.id === m.replyTo);
+  const sharedId =
+    m.sharedPost ||
+    (m.body.startsWith("Shared a post: ")
+      ? m.body.split("/post/").at(-1)
+      : undefined);
+  const shared = sharedId && publicPosts(s).find((p) => p.id === sharedId);
   return (
     <div
       className={"message-row " + (m.author === s.user ? "own-message" : "")}
@@ -2412,15 +2515,23 @@ function MessageRow({
           </div>
         )}
         <p>
-          {m.body.startsWith("Shared a post: ") ? (
-            <button
-              className="text-button"
-              onClick={() => go("/post/" + m.body.split("/post/").at(-1))}
-            >
-              Open shared post <ArrowUpRight size={15} />
-            </button>
+          {sharedId ? (
+            shared ? (
+              <button
+                className="text-button"
+                onClick={() =>
+                  go("/post/" + (m.sharedPost || m.body.split("/post/").at(-1)))
+                }
+              >
+                {shared.body.slice(0, 90)} <ArrowUpRight size={15} />
+              </button>
+            ) : (
+              <span className="muted">
+                This shared post is no longer available.
+              </span>
+            )
           ) : (
-            m.body
+            <MentionText body={m.body} />
           )}
         </p>
         {m.photo && (
@@ -2451,11 +2562,45 @@ function MessageRow({
     </div>
   );
 }
+function MentionText({ body }: { body: string }) {
+  const { s, go } = useGuild();
+  return (
+    <>
+      {body.split(/(@[a-zA-Z0-9_.]+)/g).map((part, i) => {
+        const person =
+          part.startsWith("@") &&
+          s.profiles.find(
+            (p) =>
+              p.username.toLowerCase() === part.slice(1).toLowerCase() &&
+              !blocked(s, p.id),
+          );
+        return person ? (
+          <button
+            className="text-button mention"
+            key={i}
+            onClick={() => go("/profile/" + person.id)}
+          >
+            {part}
+          </button>
+        ) : (
+          part
+        );
+      })}
+    </>
+  );
+}
 function Thread({ id }: { id: string }) {
   const { s, act, go } = useGuild();
   const post = publicPosts(s).find((p) => p.id === id);
-  const [body, setBody] = useState(s.drafts[s.user + ":post:" + id] || "");
-  const [reply, setReply] = useState<Message | null>(null);
+  const saved = useSavedDraft("post:" + id, {
+    body: s.drafts[s.user + ":post:" + id] || "",
+    reply: null,
+  });
+  const { body, reply } = saved.draft;
+  const setBody = (body: string) => saved.update({ body });
+  const setReply = (reply: Message | null) => saved.update({ reply });
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
   if (!post)
     return (
       <Empty
@@ -2498,11 +2643,23 @@ function Thread({ id }: { id: string }) {
         className="chat-compose"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (await act({ type: "reply", id, body, replyTo: reply?.id })) {
-            setBody("");
-            setReply(null);
+          if (sending.current) return;
+          sending.current = true;
+          setBusy(true);
+          if (
+            await act({
+              type: "reply",
+              messageId: uid(),
+              id,
+              body,
+              replyTo: reply?.id,
+            })
+          ) {
+            saved.update({ body: "", reply: null });
             act({ type: "draft", key: "post:" + id, value: "" });
           }
+          sending.current = false;
+          setBusy(false);
         }}
       >
         <Avatar id={s.user} size={32} />
@@ -2513,17 +2670,17 @@ function Thread({ id }: { id: string }) {
           maxLength={2500}
           onChange={(e) => {
             setBody(e.target.value);
-            act({ type: "draft", key: "post:" + id, value: e.target.value });
           }}
         />
         <button
           className="send-button"
-          disabled={!body.trim()}
+          disabled={busy || !body.trim()}
           aria-label="Send reply"
         >
           <Send size={18} />
         </button>
       </form>
+      <DraftStatus failed={saved.failed} retry={saved.retry} />
     </>
   );
 }
@@ -3078,7 +3235,12 @@ function PhotoInput({ onPhoto }: { onPhoto: (p: string) => void }) {
         aria-label="Attach a photo"
         onChange={(e) => {
           const file = e.target.files?.[0];
+          e.target.value = "";
           if (!file) return;
+          if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+            toast("Choose a JPG, PNG, or WebP photo.");
+            return;
+          }
           if (file.size > 1500000) {
             toast("Choose an image under 1.5 MB for this local demo.");
             return;
@@ -3096,17 +3258,27 @@ function PhotoInput({ onPhoto }: { onPhoto: (p: string) => void }) {
 function Composer({ editId }: { editId?: string }) {
   const { s, act, go, toast } = useGuild();
   const edit = s.posts.find((p) => p.id === editId && p.author === s.user);
-  const [body, setBody] = useState(
-    edit?.body || s.drafts[s.user + ":compose"] || "",
-  );
-  const [photo, setPhoto] = useState<string>();
-  const [activity, setActivity] = useState(edit?.activity || "");
-  const [kind, setKind] = useState("text");
+  const saved = useSavedDraft("compose:" + (editId || "new"), {
+    body: edit?.body || s.drafts[s.user + ":compose"] || "",
+    photo: null,
+    activity: edit?.activity || "",
+    kind: "text",
+  });
+  const { body, photo, activity, kind } = saved.draft;
+  const setBody = (body: string) => saved.update({ body });
+  const setPhoto = (photo?: string) => saved.update({ photo: photo || null });
+  const setActivity = (activity: string) => saved.update({ activity });
+  const setKind = (kind: string) => saved.update({ kind });
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
   return (
     <form
       className="detail-body form-stack"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (sending.current) return;
+        sending.current = true;
+        setBusy(true);
         const id = edit?.id || uid();
         if (
           await act(
@@ -3122,10 +3294,19 @@ function Composer({ editId }: { editId?: string }) {
                 },
           )
         ) {
+          saved.update({ body: "", photo: null, activity: "", kind: "text" });
+          if (edit)
+            await act({
+              type: "draft",
+              key: "rich:compose:" + edit.id,
+              value: "",
+            });
           await act({ type: "draft", key: "compose", value: "" });
           toast(edit ? "Post updated." : "Shared with your demo neighborhood.");
           go("/post/" + id);
         }
+        sending.current = false;
+        setBusy(false);
       }}
     >
       <div className="row">
@@ -3145,7 +3326,6 @@ function Composer({ editId }: { editId?: string }) {
         value={body}
         onChange={(e) => {
           setBody(e.target.value);
-          act({ type: "draft", key: "compose", value: e.target.value });
         }}
       />
       {photo && (
@@ -3188,10 +3368,11 @@ function Composer({ editId }: { editId?: string }) {
           </label>
         </>
       )}
-      <button className="button" disabled={!body.trim()}>
+      <button className="button" disabled={busy || !body.trim()}>
         {edit ? "Save changes" : "Share post"}
         <Send size={16} />
       </button>
+      <DraftStatus failed={saved.failed} retry={saved.retry} />
       {!edit && (
         <div className="inline-notice">
           Have a time and place in mind?{" "}
@@ -3885,10 +4066,13 @@ function Messages() {
                         await act({
                           type: "send",
                           key: i.key,
-                          body: `Shared a post: ${location.origin}/#/post/${share}`,
+                          body: "Shared a post",
+                          sharedPost: share,
+                          messageId: uid(),
                         })
                       )
                         toast("Shared in the conversation.");
+                      else return;
                     }
                     await act({
                       type: "draft",
@@ -3975,21 +4159,33 @@ function Messages() {
 }
 function Notifications() {
   const { s, act, go } = useGuild();
-  const notices = s.notices.filter((n) => n.user === s.user);
-  useEffect(() => {
-    act({ type: "readNotices" });
-  }, []);
+  const notices = s.notices.filter(
+    (n) => n.user === s.user && (!n.actor || !blocked(s, n.actor)),
+  );
   return (
     <div className="detail-body">
       <p className="muted small">
         Your plan and community updates. Demo notifications stay on this device.
       </p>
+      {notices.some((n) => !n.read) && (
+        <Button secondary onClick={() => act({ type: "readNotices" })}>
+          Mark all as read
+        </Button>
+      )}
       {notices.map((n) => (
-        <button className="notice-row" key={n.id} onClick={() => go(n.route)}>
+        <button
+          className="notice-row"
+          key={n.id}
+          onClick={async () => {
+            await act({ type: "readNotices", id: n.id });
+            go(n.route);
+          }}
+        >
           <span className="notice-icon">
             <Bell size={19} />
           </span>
           <span>{n.text}</span>
+          {!n.read && <span className="unread-dot" aria-label="Unread" />}
           <ChevronRight size={17} />
         </button>
       ))}
@@ -4045,7 +4241,7 @@ function Preferences() {
           <span>{title}</span>
           <input
             type="checkbox"
-            checked={!!s.preferences[s.user + ":" + key]}
+            checked={s.preferences[s.user + ":" + key] !== false}
             onChange={(e) =>
               act({ type: "preference", key, value: e.target.checked })
             }
@@ -4247,11 +4443,26 @@ function Presence() {
 }
 function CreateCircle() {
   const { act, go, s } = useGuild();
+  const saved = useSavedDraft("create-circle", {
+    name: "",
+    description: "",
+    activity: "Basketball",
+    visibility: "public",
+  });
+  const busy = useRef(false);
+  const [sending, setSending] = useState(false);
   return (
     <form
       className="detail-body form-stack"
+      onChange={(e) => {
+        const data = new FormData(e.currentTarget);
+        saved.update(Object.fromEntries(data.entries()));
+      }}
       onSubmit={async (e) => {
         e.preventDefault();
+        if (busy.current) return;
+        busy.current = true;
+        setSending(true);
         const d = new FormData(e.currentTarget);
         const id = uid();
         if (
@@ -4267,8 +4478,17 @@ function CreateCircle() {
               color: "#52755b",
             },
           })
-        )
+        ) {
+          saved.update({
+            name: "",
+            description: "",
+            activity: "Basketball",
+            visibility: "public",
+          });
           go("/circle/" + id);
+        }
+        busy.current = false;
+        setSending(false);
       }}
     >
       <p className="form-intro">
@@ -4278,6 +4498,7 @@ function CreateCircle() {
         Circle name
         <input
           name="name"
+          defaultValue={saved.draft.name}
           required
           maxLength={70}
           placeholder="The neighborhood coffee table"
@@ -4287,6 +4508,7 @@ function CreateCircle() {
         What brings you together?
         <textarea
           name="description"
+          defaultValue={saved.draft.description}
           required
           maxLength={500}
           placeholder="Who is this for? What’s the vibe?"
@@ -4294,7 +4516,7 @@ function CreateCircle() {
       </label>
       <label>
         Activity
-        <select name="activity">
+        <select name="activity" defaultValue={saved.draft.activity}>
           {activityList.map((a) => (
             <option key={a.id}>{a.id}</option>
           ))}
@@ -4302,7 +4524,7 @@ function CreateCircle() {
       </label>
       <label>
         Membership
-        <select name="visibility">
+        <select name="visibility" defaultValue={saved.draft.visibility}>
           <option value="public">Public · Anyone can discover and join</option>
           <option value="approval">
             Request to join · Approve members first
@@ -4314,7 +4536,8 @@ function CreateCircle() {
         Private circles in this demo start with you only. Member invitations are
         a later capability.
       </p>
-      <button className="button">
+      <DraftStatus failed={saved.failed} retry={saved.retry} />
+      <button className="button" disabled={sending}>
         <Users size={17} />
         Create circle
       </button>

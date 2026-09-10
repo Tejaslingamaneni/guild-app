@@ -1,5 +1,7 @@
 # Guild product audit — September 9, 2026
 
+Update September 10: see `QA_REPORT.md` for the completed conversation/draft/notification improvements and actual desktop/mobile browser validation. Statements below describing the absence of browser testing refer to the original September 9 pass.
+
 Guild’s strongest direction is local belonging: an invitation leads to a conversation, then to a familiar Circle. The five sections already share plan records. The largest remaining weakness is the gap between an apparently complete interface and the behavior behind it.
 
 ## Implemented in this pass

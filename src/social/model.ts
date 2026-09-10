@@ -64,6 +64,7 @@ export type Post = {
   saved: string[];
 };
 export type Message = {
+  sharedPost?: string;
   id: string;
   author: string;
   body: string;
@@ -73,6 +74,7 @@ export type Message = {
   reactions: string[];
 };
 export type Notice = {
+  actor?: string;
   id: string;
   user: string;
   text: string;
@@ -739,8 +741,14 @@ export function transition(state: State, a: Action): State {
   const u = s.user;
   const id = () =>
     `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
-  const notice = (user: string, text: string, route: string) =>
-    s.notices.unshift({ id: id(), user, text, route, read: false });
+  const notice = (user: string, text: string, route: string) => {
+    const category = route.startsWith("/plan/")
+      ? "plan-notifications"
+      : "message-notifications";
+    if (s.preferences[user + ":" + category] === false || blocked(s, user, u))
+      return;
+    s.notices.unshift({ id: id(), user, text, route, read: false, actor: u });
+  };
   const fail = (message: string): never => {
     throw new Error(message);
   };
@@ -1087,22 +1095,61 @@ export function transition(state: State, a: Action): State {
       if (!publicPosts(s).some((p) => p.id === a.id))
         fail("This conversation is unavailable.");
       if (!a.body.trim()) fail("Write a reply first.");
+      if (
+        a.replyTo &&
+        !(s.replies[a.id] || []).some(
+          (m) => m.id === a.replyTo && !blocked(s, m.author),
+        )
+      )
+        fail(
+          "The message you’re replying to is unavailable. Cancel the reply and try again.",
+        );
+      if (
+        a.messageId &&
+        (s.replies[a.id] || []).some((m) => m.id === a.messageId)
+      )
+        return state;
       (s.replies[a.id] ??= []).push({
-        ...m(id(), u, a.body.trim(), 0),
+        ...m(a.messageId || id(), u, a.body.trim().slice(0, 2500), 0),
         replyTo: a.replyTo,
         photo: a.photo,
       });
+      const author = s.posts.find((p) => p.id === a.id)!.author;
+      if (author !== u)
+        notice(author, `${me(s).name} replied to your post.`, `/post/${a.id}`);
       break;
     }
     case "send": {
       if (!canChat(s, a.key))
         fail("Join this conversation or accept the message request first.");
       if (!a.body.trim() && !a.photo) fail("Write a message first.");
+      if (a.replyTo && !conversation(s, a.key).some((m) => m.id === a.replyTo))
+        fail(
+          "The message you’re replying to is unavailable. Cancel the reply and try again.",
+        );
+      if (a.sharedPost && !publicPosts(s).some((p) => p.id === a.sharedPost))
+        fail("This post is no longer available to share.");
+      if (
+        a.messageId &&
+        (s.messages[a.key] || []).some((m) => m.id === a.messageId)
+      )
+        return state;
       (s.messages[a.key] ??= []).push({
-        ...m(id(), u, a.body.trim(), 0),
+        ...m(a.messageId || id(), u, a.body.trim().slice(0, 2500), 0),
+        sharedPost: a.sharedPost,
         replyTo: a.replyTo,
         photo: a.photo,
       });
+      for (const person of s.profiles) {
+        if (person.id === u || !canChat({ ...s, user: person.id }, a.key))
+          continue;
+        if (
+          a.key.startsWith("circle:") &&
+          s.preferences[person.id + ":mute:" + a.key.slice(7)]
+        )
+          continue;
+        notice(person.id, `${me(s).name} sent a message.`, `/chat/${a.key}`);
+      }
       break;
     }
     case "reactMessage": {
@@ -1171,7 +1218,9 @@ export function transition(state: State, a: Action): State {
       s.reports.push({ id: id(), user: u, target: a.target, reason: a.reason });
       break;
     case "readNotices":
-      s.notices.filter((n) => n.user === u).forEach((n) => (n.read = true));
+      s.notices
+        .filter((n) => n.user === u && (!a.id || n.id === a.id))
+        .forEach((n) => (n.read = true));
       break;
     case "preference":
       s.preferences[`${u}:${a.key}`] = a.value;

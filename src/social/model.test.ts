@@ -16,6 +16,80 @@ import {
 } from "./model";
 const as = (s: ReturnType<typeof seed>, user: string) =>
   transition(s, { type: "account", user });
+test("message preferences and circle mute control local delivery", () => {
+  let s = seed();
+  s.preferences["sofia:message-notifications"] = false;
+  s.preferences["sam:mute:photo-club"] = true;
+  const before = s.notices.length;
+  s = transition(s, { type: "send", key: "circle:photo-club", body: "Hello" });
+  assert.ok(
+    !s.notices
+      .slice(0, s.notices.length - before)
+      .some((n) => ["sofia", "sam"].includes(n.user)),
+  );
+  s.preferences["sofia:message-notifications"] = true;
+  s = transition(s, {
+    type: "send",
+    key: "circle:photo-club",
+    body: "Hello again",
+  });
+  assert.ok(
+    s.notices.some(
+      (n) => n.user === "sofia" && n.route === "/chat/circle:photo-club",
+    ),
+  );
+});
+test("send retry is idempotent and reply targets stay inside their conversation", () => {
+  let s = seed();
+  const a = {
+    type: "send",
+    key: "circle:photo-club",
+    body: "Hello",
+    messageId: "retry-message",
+  };
+  s = transition(s, a);
+  assert.equal(transition(s, a), s);
+  assert.throws(
+    () =>
+      transition(s, {
+        ...a,
+        messageId: "new-message",
+        replyTo: "missing-message",
+      }),
+    /unavailable/,
+  );
+});
+test("sharing checks post visibility and retains a structured reference", () => {
+  let s = seed();
+  s = transition(s, {
+    type: "send",
+    key: "circle:photo-club",
+    body: "Shared a post",
+    sharedPost: "p1",
+  });
+  assert.equal(s.messages["circle:photo-club"].at(-1)!.sharedPost, "p1");
+  s.posts[0].circle = "private-club";
+  assert.throws(
+    () =>
+      transition(s, {
+        type: "send",
+        key: "circle:photo-club",
+        body: "Shared a post",
+        sharedPost: "p1",
+      }),
+    /no longer available/,
+  );
+});
+test("opening one notification leaves other notifications unread", () => {
+  let s = seed();
+  s.notices.push(
+    { id: "one", user: "maya", text: "One", route: "/board", read: false },
+    { id: "two", user: "maya", text: "Two", route: "/board", read: false },
+  );
+  s = transition(s, { type: "readNotices", id: "one" });
+  assert.equal(s.notices.find((n) => n.id === "one")!.read, true);
+  assert.equal(s.notices.find((n) => n.id === "two")!.read, false);
+});
 test("plan phases use exact boundaries and explicit end times", () => {
   const p = seed().plans[0];
   const start = Date.parse(p.time);

@@ -3862,6 +3862,35 @@ html[data-theme="dark"] .leaflet-tooltip {
   border-color: #46554c;
   color: #f2f7f3;
 }
+html[data-theme="dark"] .composer-actions > button,
+html[data-theme="dark"] .post-actions button,
+html[data-theme="dark"] .reply-preview,
+html[data-theme="dark"] .reply-preview strong,
+html[data-theme="dark"] .bottom-nav button,
+html[data-theme="dark"] .text-button,
+html[data-theme="dark"] .feed-end button,
+html[data-theme="dark"] .section-heading button {
+  color: #b9cdb5;
+}
+html[data-theme="dark"] .tabs > button.active,
+html[data-theme="dark"] .bottom-nav button.active {
+  color: #b6e2a8;
+  border-color: #b6e2a8;
+}
+.message-main p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mention {
+  display: inline;
+  padding: 0;
+  font: inherit;
+}
+.toast.toast-error {
+  background: #632c2c;
+  color: #fff4f2;
+  border: 1px solid #b96961;
+}
 .tabs.standalone {
   overflow-x: auto;
   scrollbar-width: thin;
